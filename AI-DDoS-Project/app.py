@@ -1,14 +1,78 @@
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from functools import wraps
+from werkzeug.security import check_password_hash, generate_password_hash
 import pandas as pd
 import joblib
 import json
 import os
+import secrets
+
+
+# Load .env if present (simple parser, no extra dependency)
+_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.exists(_env_path):
+    for _line in open(_env_path, encoding="utf-8"):
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip())
 
 from src.security_agent import SecurityAgent
 
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+
+# --- Admin login (credentials ONLY from environment, never hardcoded) ---
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@aegis.local").strip().lower()
+_admin_hash = os.environ.get("ADMIN_PASSWORD_HASH", "").strip()
+_admin_plain = os.environ.get("ADMIN_PASSWORD", "")
+if _admin_hash:
+    ADMIN_PASSWORD_HASH = _admin_hash
+elif _admin_plain:
+    ADMIN_PASSWORD_HASH = generate_password_hash(_admin_plain)
+else:
+    # Demo fallback so college demo works out of the box.
+    # Change it by setting ADMIN_EMAIL / ADMIN_PASSWORD in .env (see .env.example).
+    ADMIN_PASSWORD_HASH = generate_password_hash("aegis-demo")
+    print("WARNING: using demo login admin@aegis.local / aegis-demo - set ADMIN_PASSWORD in .env to change it.")
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not session.get("admin_email"):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Login required."}), 401
+            return redirect(url_for("login", next=request.path))
+        return view(*args, **kwargs)
+    return wrapped
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        if email == ADMIN_EMAIL and check_password_hash(ADMIN_PASSWORD_HASH, password):
+            session.clear()
+            session["admin_email"] = email
+            nxt = request.args.get("next") or "/"
+            if not nxt.startswith("/") or nxt.startswith("//"):
+                nxt = "/"
+            return redirect(nxt)
+        error = "Wrong email or password. Please try again."
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
 
 
 # ============================================================
@@ -454,6 +518,7 @@ def analyze_incident_with_agent(incident):
 # ============================================================
 
 @app.route("/")
+@login_required
 def home():
 
     return render_template(
@@ -466,6 +531,7 @@ def home():
 # ============================================================
 
 @app.route("/api/incidents")
+@login_required
 def incidents():
 
     try:
@@ -535,6 +601,7 @@ def incidents():
 # ============================================================
 
 @app.route("/api/incident-summary")
+@login_required
 def incident_summary():
 
     try:
@@ -610,6 +677,7 @@ def incident_summary():
 # ============================================================
 
 @app.route("/api/traffic")
+@login_required
 def live_traffic():
     try:
         traffic_log = ".\\logs\\live_traffic.json"
@@ -624,6 +692,7 @@ def live_traffic():
         return jsonify({"error": str(error), "traffic": []}), 500
 
 @app.route("/api/live-stats")
+@login_required
 def live_stats():
     try:
         stats_log = ".\\logs\\live_stats.json"
@@ -643,6 +712,7 @@ def live_stats():
 # ============================================================
 
 @app.route("/api/prediction")
+@login_required
 def prediction():
 
     try:
@@ -732,6 +802,7 @@ def prediction():
     "/api/upload",
     methods=["POST"]
 )
+@login_required
 def upload():
 
     if "file" not in request.files:

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Login — Aegis AI Overwatch</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="login-body">
+<main class="login-wrap">
+  <section class="login-card">
+    <div class="brand login-brand">
+      <div class="brand-mark"><span>AE</span></div>
+      <div>
+        <h1>Aegis AI Overwatch</h1>
+        <p>AI-Powered Network Security</p>
+      </div>
+    </div>
+    <p class="login-label">SECURE ACCESS</p>
+    <h2 class="login-title">Network Security<br>Command Center</h2>
+    <p class="login-sub">Sign in to view live traffic, AI threat decisions and incident history.</p>
+    {% if error %}<div class="login-error">{{ error }}</div>{% endif %}
+    <form method="post" class="login-form">
+      <label>Email
+        <input type="email" name="email" required autocomplete="username" placeholder="admin@aegis.local">
+      </label>
+      <label>Password
+        <input type="password" name="password" required autocomplete="current-password" placeholder="Your password">
+      </label>
+      <button type="submit" class="login-btn">Sign in to Dashboard</button>
+    </form>
+    <p class="login-demo">Demo login: <strong>admin@aegis.local</strong> / <strong>aegis-demo</strong><br>
+    Change it in <code>.env</code> before sharing publicly.</p>
+  </section>
+</main>
+</body>
+</html>
