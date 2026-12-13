@@ -3,6 +3,8 @@
 AI-powered network security dashboard: XGBoost detects attacks, a threat
 engine adds context, and a security agent makes the final decision.
 
+![Aegis AI Overwatch dashboard](docs/screenshots/dashboard.png)
+
 ## Run locally
 ```powershell
 pip install -r requirements.txt
