@@ -75,3 +75,56 @@ Manual setup (recommended):
 
 A `render.yaml` Blueprint file is included; copy it to the repo
 root if you prefer Blueprint deploys.
+
+## Measured results (retrain, 13 Dec 2026)
+
+Dataset: CIC-DDoS2019 (Kaggle mirror `dhoogla/cicddos2019`, cleaned
+parquet, 77 flow features, no IP/port/timestamp leakage columns).
+Training files merged, duplicates and inf/NaN rows removed:
+**121,676 rows** (76,575 attack / 45,101 benign). Scripts:
+`download_dataset.py`, `prepare_data.py`, `train_compare.py`,
+`test_unseen.py`, `train_final.py`.
+
+Model comparison (80/20 stratified split):
+
+| Model | Precision | Recall | F1 | False positive rate | Fit time |
+|---|---|---|---|---|---|
+| Logistic Regression | 0.9971 | 0.9950 | 0.9961 | 0.0049 | 3.4s |
+| Random Forest | 0.9999 | 0.9993 | 0.9996 | 0.0002 | 14.5s |
+| **XGBoost (chosen)** | 0.9999 | 0.9993 | 0.9996 | 0.0001 | 6.3s |
+
+Unseen-attack test (XGBoost trained on training-day files only,
+tested on testing-day files; recall = attacks caught):
+
+| Testing file | Recall | F1 | FPR |
+|---|---|---|---|
+| DNS (unseen) | 0.9406 | 0.9684 | 0.0023 |
+| NTP (unseen) | 0.9969 | 0.9984 | 0.0008 |
+| TFTP (unseen) | 0.9985 | 0.9992 | 0.0005 |
+| SNMP (unseen) | 0.9993 | 0.9989 | 0.0031 |
+| LDAP | 0.9965 | 0.9958 | 0.0050 |
+| MSSQL | 0.9995 | 0.9993 | 0.0032 |
+| NetBIOS | 0.9950 | 0.9966 | 0.0006 |
+| UDP | 0.9999 | 0.9998 | 0.0015 |
+| Syn (testing day) | 0.3865 | 0.5560 | 0.0053 |
+| UDPLag (testing day) | 0.3352 | 0.5021 | 0.0003 |
+
+Honest limitation: the model generalises well to unseen reflection
+attacks (DNS/NTP/TFTP/SNMP) but drops sharply on testing-day Syn and
+UDPLag traffic, whose flow statistics differ from the training day.
+This distribution shift is the main known weakness; retraining with
+testing-day-style Syn/UDPLag data is future work.
+
+## PCAP analysis, alerts, explanations
+
+- `POST /api/upload-pcap` (login required, 10 MB limit): upload a
+  `.pcap`/`.pcapng`; flows are extracted with the same feature
+  extractor as live capture (`src/pcap_analysis.py`), scored by the
+  model, and every alert (probability >= 0.5) is saved.
+- Alerts are stored in SQLite (`aegis.db`, `src/incidents_db.py`)
+  with severity (critical >= 0.95, high >= 0.80, medium >= 0.50)
+  and a SHAP explanation of the top contributing features.
+  `GET /api/incidents-db` lists saved incidents.
+- Simulated mitigation only: the security agent recommends actions
+  (rate-limit / block) in the dashboard; nothing is enforced on a
+  real network. Test only on your own lab traffic.

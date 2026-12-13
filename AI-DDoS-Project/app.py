@@ -32,7 +32,8 @@ from src.security_agent import SecurityAgent
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  MAX_CONTENT_LENGTH=10 * 1024 * 1024)
 
 # --- Admin login (credentials ONLY from environment, never hardcoded) ---
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@aegis.local").strip().lower()
@@ -89,7 +90,9 @@ def logout():
 # ============================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_PATH = os.path.join(BASE_DIR, "models", "ddos_xgboost.pkl")
+MODEL_PATH = os.path.join(BASE_DIR, "models", "aegis_xgboost_v2.pkl")
+if not os.path.exists(MODEL_PATH):
+    MODEL_PATH = os.path.join(BASE_DIR, "models", "ddos_xgboost.pkl")
 DATASET_PATH = os.path.join(BASE_DIR, "dataset", "multi_attack", "X_test.csv")
 INCIDENT_LOG = os.path.join(BASE_DIR, "logs", "incidents.json")
 TRAFFIC_LOG = os.path.join(BASE_DIR, "logs", "live_traffic.json")
@@ -977,6 +980,69 @@ def prediction():
                 str(error)
 
         }), 500
+
+
+
+# ============================================================
+# PCAP UPLOAD + INCIDENT DATABASE
+# ============================================================
+
+@app.route("/api/upload-pcap", methods=["POST"])
+@login_required
+def upload_pcap():
+    if REPLAY_MODE or model is None or pd is None:
+        return jsonify({"demo": True, "replay": True, "mode": "replay",
+                        "error": "Replay mode: PCAP analysis needs the trained model, "
+                                 "which runs locally (kept out of Git)."}), 200
+    if "file" not in request.files or request.files["file"].filename == "":
+        return jsonify({"error": "No PCAP file uploaded."}), 400
+    file = request.files["file"]
+    if not file.filename.lower().endswith((".pcap", ".pcapng")):
+        return jsonify({"error": "Only .pcap / .pcapng files are accepted."}), 400
+    try:
+        from src.pcap_analysis import flows_from_pcap_bytes
+        from src.incidents_db import save_incident, severity_for
+        rows = flows_from_pcap_bytes(file.read())
+        if not rows:
+            return jsonify({"error": "No IP flows found in this PCAP."}), 400
+        frame = pd.DataFrame(rows)
+        for feature in EXPECTED_FEATURES:
+            if feature not in frame.columns:
+                frame[feature] = 0
+        frame = frame[EXPECTED_FEATURES].apply(pd.to_numeric, errors="coerce").fillna(0)
+        probabilities = model.predict_proba(frame)[:, 1]
+        results = []
+        for prob in probabilities:
+            prob = float(prob)
+            explanation = explain_probability(frame.iloc[[len(results)]]) if prob >= 0.5 else ""
+            incident_id = save_incident(file.filename, prob, explanation) if prob >= 0.5 else None
+            results.append({"probability": round(prob, 4),
+                            "severity": severity_for(prob),
+                            "explanation": explanation,
+                            "incident_id": incident_id})
+        return jsonify({"flows": len(results), "results": results,
+                        "attacks": sum(1 for r in results if r["probability"] >= 0.5)})
+    except Exception as error:
+        return jsonify({"error": f"PCAP analysis failed: {error}"}), 400
+
+
+def explain_probability(frame_row):
+    """Top SHAP reasons for one alert; empty string if shap unavailable."""
+    try:
+        import shap
+        values = shap.TreeExplainer(model).shap_values(frame_row)[0]
+        top = sorted(zip(frame_row.columns, values),
+                     key=lambda t: abs(t[1]), reverse=True)[:3]
+        return "; ".join(f"{name} ({float(v):+.2f})" for name, v in top)
+    except Exception:
+        return ""
+
+
+@app.route("/api/incidents-db")
+@login_required
+def incidents_db():
+    from src.incidents_db import list_incidents
+    return jsonify({"incidents": list_incidents()})
 
 
 # ============================================================

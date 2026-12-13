@@ -5,3 +5,5 @@ xgboost
 scikit-learn
 numpy
 gunicorn
+scapy
+shap
