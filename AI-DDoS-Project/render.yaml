@@ -1,0 +1,22 @@
+# Render Blueprint for Aegis AI Overwatch.
+# If you use Blueprints, copy this file to the REPO ROOT first
+# (Render only reads render.yaml from the root), then New -> Blueprint.
+# Or create a Web Service manually with the settings below.
+services:
+  - type: web
+    name: aegis-ai-overwatch
+    runtime: python
+    plan: free
+    rootDir: AI-DDoS-Project
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    envVars:
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEMO_MODE
+        value: "1"

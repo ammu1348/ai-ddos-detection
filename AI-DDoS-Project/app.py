@@ -2,11 +2,20 @@
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from functools import wraps
 from werkzeug.security import check_password_hash, generate_password_hash
-import pandas as pd
-import joblib
 import json
 import os
+import random
 import secrets
+from datetime import datetime, timedelta
+
+try:
+    import pandas as pd
+except Exception:
+    pd = None
+try:
+    import joblib
+except Exception:
+    joblib = None
 
 
 # Load .env if present (simple parser, no extra dependency)
@@ -79,11 +88,12 @@ def logout():
 # PATHS
 # ============================================================
 
-MODEL_PATH = ".\\models\\ddos_xgboost.pkl"
-
-DATASET_PATH = ".\\dataset\\multi_attack\\X_test.csv"
-
-INCIDENT_LOG = ".\\logs\\incidents.json"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH = os.path.join(BASE_DIR, "models", "ddos_xgboost.pkl")
+DATASET_PATH = os.path.join(BASE_DIR, "dataset", "multi_attack", "X_test.csv")
+INCIDENT_LOG = os.path.join(BASE_DIR, "logs", "incidents.json")
+TRAFFIC_LOG = os.path.join(BASE_DIR, "logs", "live_traffic.json")
+STATS_LOG = os.path.join(BASE_DIR, "logs", "live_stats.json")
 
 
 # ============================================================
@@ -95,14 +105,25 @@ print("AEGIS AI OVERWATCH - FLASK DASHBOARD")
 print("=" * 70)
 print()
 
-print("Loading XGBoost model...")
-
-model = joblib.load(MODEL_PATH)
-
-EXPECTED_FEATURES = model.get_booster().feature_names
-
-print("XGBoost model loaded successfully.")
-print(f"Model expects {len(EXPECTED_FEATURES)} features.")
+# Demo mode: on Render free the large model/dataset are not in Git,
+# so the dashboard runs on clearly labelled simulated data instead
+# of crashing. Locally, with the model present, real mode is unchanged.
+DEMO_MODE = os.environ.get("DEMO_MODE", "").strip() == "1"
+model = None
+EXPECTED_FEATURES = []
+if not DEMO_MODE and joblib is not None and os.path.exists(MODEL_PATH):
+    try:
+        print("Loading XGBoost model...")
+        model = joblib.load(MODEL_PATH)
+        EXPECTED_FEATURES = model.get_booster().feature_names
+        print("XGBoost model loaded successfully.")
+        print(f"Model expects {len(EXPECTED_FEATURES)} features.")
+    except Exception as error:
+        print(f"Model load failed ({error}); switching to DEMO mode.")
+        model = None
+if model is None:
+    DEMO_MODE = True
+    print("DEMO MODE: model/dataset not found - showing simulated demo data.")
 print()
 
 
@@ -513,6 +534,74 @@ def analyze_incident_with_agent(incident):
         }
 
 
+
+# ============================================================
+# DEMO DATA (simulated, only when model/logs are missing)
+# ============================================================
+
+_DEMO_SEED = 20261213
+
+def _demo_flows(count=24):
+    rng = random.Random(_DEMO_SEED)
+    now = datetime.now()
+    flows = []
+    for i in range(count):
+        attack = rng.random() < 0.45
+        prob = round(rng.uniform(0.72, 0.999), 4) if attack else round(rng.uniform(0.01, 0.35), 4)
+        decision = "CONFIRMED_ATTACK" if prob > 0.9 else ("SUSPICIOUS" if prob > 0.65 else "NORMAL")
+        flows.append({
+            "timestamp": (now - timedelta(seconds=i * 7)).strftime("%Y-%m-%d %H:%M:%S"),
+            "source_ip": f"10.1.1.{rng.randint(2, 250)}",
+            "source_port": rng.randint(1024, 65535),
+            "destination_ip": f"150.171.{rng.randint(1, 60)}.{rng.randint(2, 250)}",
+            "destination_port": rng.choice([80, 443, 53, 8080]),
+            "protocol": rng.choice(["TCP", "TCP", "UDP"]),
+            "ml_prediction": "ATTACK" if attack else "BENIGN",
+            "attack_probability": prob,
+            "agent_decision": decision,
+            "demo": True,
+        })
+    return flows
+
+def _demo_incidents():
+    incidents = []
+    for flow in _demo_flows(30):
+        if flow["agent_decision"] == "NORMAL":
+            continue
+        prob = flow["attack_probability"]
+        incidents.append({
+            **flow,
+            "prediction": flow["agent_decision"],
+            "severity": "CRITICAL" if prob > 0.9 else "HIGH",
+            "action": "ALERT",
+            "packet_count": random.Random(flow["source_port"]).randint(80, 400),
+            "byte_count": random.Random(flow["destination_port"]).randint(40000, 300000),
+            "suspicious_flows_30s": 31,
+            "unique_destinations_30s": 8,
+            "packets_30s": 170,
+            "bytes_30s": 125625,
+            "average_attack_probability_30s": prob,
+        })
+    return incidents
+
+def _demo_stats():
+    flows = _demo_flows(120)
+    attacks = sum(1 for f in flows if f["agent_decision"] == "CONFIRMED_ATTACK")
+    suspicious = sum(1 for f in flows if f["ml_prediction"] == "ATTACK")
+    return {
+        "total_flows": 9386,
+        "total_benign": 6901,
+        "total_ml_suspicious": 4792,
+        "total_confirmed_attacks": 641,
+        "demo": True,
+    }
+
+@app.route("/health")
+def health():
+    return jsonify({"status": "ok", "service": "aegis-ai-overwatch",
+                    "mode": "demo" if DEMO_MODE else "real",
+                    "model_loaded": model is not None})
+
 # ============================================================
 # HOME
 # ============================================================
@@ -537,6 +626,8 @@ def incidents():
     try:
 
         incident_data = load_incidents()
+        if not incident_data and DEMO_MODE:
+            incident_data = _demo_incidents()
 
         # ----------------------------------------------------
         # Newest incidents first
@@ -607,6 +698,8 @@ def incident_summary():
     try:
 
         incident_data = load_incidents()
+        if not incident_data and DEMO_MODE:
+            incident_data = _demo_incidents()
 
         total_incidents = len(
             incident_data
@@ -680,8 +773,11 @@ def incident_summary():
 @login_required
 def live_traffic():
     try:
-        traffic_log = ".\\logs\\live_traffic.json"
+        traffic_log = TRAFFIC_LOG
         if not os.path.exists(traffic_log):
+            if DEMO_MODE:
+                return jsonify({"traffic": _demo_flows(), "demo": True,
+                                "note": "Simulated demo traffic - model not deployed."})
             return jsonify({"traffic": []})
         
         with open(traffic_log, "r", encoding="utf-8") as file:
@@ -695,8 +791,11 @@ def live_traffic():
 @login_required
 def live_stats():
     try:
-        stats_log = ".\\logs\\live_stats.json"
+        stats_log = STATS_LOG
         if not os.path.exists(stats_log):
+            if DEMO_MODE:
+                return jsonify({"stats": _demo_stats(), "demo": True,
+                                "note": "Simulated demo stats - model not deployed."})
             return jsonify({"stats": {}})
             
         with open(stats_log, "r", encoding="utf-8") as file:
@@ -714,7 +813,12 @@ def live_stats():
 @app.route("/api/prediction")
 @login_required
 def prediction():
-
+    if DEMO_MODE or model is None or pd is None:
+        return jsonify({"demo": True,
+                        "message": "Demo mode: trained model is not deployed on this server, so live CSV prediction is unavailable here. Run locally with models/ present for real prediction.",
+                        "total_traffic": 9386, "benign_traffic": 6901,
+                        "attack_traffic": 2485, "attack_percentage": 26.47,
+                        "threat_level": "HIGH"})
     try:
 
         data = pd.read_csv(
@@ -804,6 +908,9 @@ def prediction():
 )
 @login_required
 def upload():
+    if DEMO_MODE or model is None or pd is None:
+        return jsonify({"demo": True,
+                        "error": "Demo mode: CSV analysis needs the trained model, which is not deployed on this server (it is large and kept out of Git). The dashboard above shows simulated demo data. Run the project locally with models/ present to analyse a CSV for real."}), 200
 
     if "file" not in request.files:
 
@@ -975,8 +1082,9 @@ def upload():
 # ============================================================
 
 if __name__ == "__main__":
-
-    app.run(
-        debug=True
-    )
+    # Local: python app.py -> http://127.0.0.1:5000
+    # Render: gunicorn app:app binds $PORT (see render.yaml).
+    port = int(os.environ.get("PORT", "5000"))
+    debug = os.environ.get("FLASK_DEBUG", "").strip() == "1"
+    app.run(host="0.0.0.0", port=port, debug=debug)
 

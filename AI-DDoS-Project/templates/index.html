@@ -11,6 +11,11 @@
 </head>
 
 <body>
+<div id="demoBanner" style="display:none;background:#3a2b00;color:#ffd166;border-bottom:1px solid #ffd166;padding:10px 18px;text-align:center;font-weight:600;">
+  DEMO MODE — simulated traffic data. The trained model runs locally; this live deployment shows demo data only.
+</div>
+<script>fetch("/health").then(r=>r.json()).then(d=>{if(d.mode==="demo")document.getElementById("demoBanner").style.display="block";}).catch(()=>{});</script>
+
 
 <!-- =========================================================
      HEADER
