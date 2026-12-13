@@ -611,7 +611,9 @@ def health():
 def home():
 
     return render_template(
-        "index.html"
+        "index.html",
+        admin_email=session.get("admin_email", ""),
+        demo_mode=DEMO_MODE
     )
 
 

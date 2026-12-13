@@ -1,2069 +1,684 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-    <title>Aegis AI Overwatch</title>
-
-    <link rel="stylesheet"
-          href="{{ url_for('static', filename='style.css') }}">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aegis AI Overwatch — Network Security Command Center</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
+<body data-admin-email="{{ admin_email }}" data-demo-mode="{{ '1' if demo_mode else '0' }}">
 
-<body>
-<div id="demoBanner" style="display:none;background:#3a2b00;color:#ffd166;border-bottom:1px solid #ffd166;padding:10px 18px;text-align:center;font-weight:600;">
+<div id="demoBanner" class="demo-banner" hidden>
   DEMO MODE — simulated traffic data. The trained model runs locally; this live deployment shows demo data only.
 </div>
-<script>fetch("/health").then(r=>r.json()).then(d=>{if(d.mode==="demo")document.getElementById("demoBanner").style.display="block";}).catch(()=>{});</script>
 
+<div class="shell">
 
-<!-- =========================================================
-     HEADER
-========================================================== -->
-
-<header class="topbar">
-
-    <div class="brand">
-
-        <div class="brand-mark">
-            <span>AE</span>
-        </div>
-
-        <div>
-            <h1>Aegis AI Overwatch</h1>
-            <p>AI-Powered Network Security</p>
-        </div>
-
+  <!-- ================= SIDEBAR ================= -->
+  <aside class="sidebar">
+    <div class="side-brand">
+      <svg class="shield" viewBox="0 0 64 72" aria-hidden="true">
+        <defs>
+          <linearGradient id="shieldGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#a855f7"/>
+          </linearGradient>
+        </defs>
+        <path d="M32 3 58 12v22c0 17-11 28-26 35C17 62 6 51 6 34V12Z" fill="none" stroke="url(#shieldGrad)" stroke-width="3.5"/>
+        <path d="M32 16 45 50h-7.5l-2.2-6H28.7l-2.2 6H19Z M32 31l-2.1 6h4.2Z" fill="url(#shieldGrad)"/>
+      </svg>
+      <div class="side-brand-text">
+        <strong>AEGIS</strong>
+        <span>AI OVERWATCH</span>
+      </div>
     </div>
 
-    <div class="system-status">
-        <span class="status-dot"></span>
-        <span>System Online</span>
+    <nav class="side-nav" aria-label="Dashboard sections">
+      <a href="#overview" class="active"><span class="nav-ico">⌂</span>Overview</a>
+      <a href="#traffic-overview"><span class="nav-ico">▦</span>Network Traffic</a>
+      <a href="#distribution"><span class="nav-ico">◔</span>Distribution &amp; Models</a>
+      <a href="#incidents"><span class="nav-ico">⚠</span>Security Incidents</a>
+      <a href="#live-traffic"><span class="nav-ico">≋</span>Live Traffic</a>
+      <a href="#pipeline"><span class="nav-ico">⛓</span>Detection Pipeline</a>
+      <a href="#csv"><span class="nav-ico">⇪</span>CSV Analysis</a>
+      <a href="#settings"><span class="nav-ico">⚙</span>Settings</a>
+    </nav>
+
+    <div class="side-status">
+      <p class="side-status-title"><span class="status-dot"></span><span id="sideStatus">System Online</span></p>
+      <p class="side-status-sub" id="sideMode">Checking mode…</p>
+      <p class="side-status-sub">Last updated<br><span id="lastUpdated">—</span></p>
     </div>
 
-    <a class="logout-btn" href="{{ url_for('logout') }}">Logout</a>
-
-</header>
-
-
-<!-- =========================================================
-     MAIN
-========================================================== -->
-
-<main class="dashboard">
-
-    <!-- =====================================================
-         HERO
-    ====================================================== -->
-
-    <section class="hero-panel">
-
-        <div class="hero-left">
-
-            <div class="live-label">
-                <span class="live-dot"></span>
-                LIVE SECURITY MONITORING
-            </div>
-
-            <h2>
-                Network Security<br>
-                Command Center
-            </h2>
-
-            <p>
-                Real-time AI detection, contextual threat analysis
-                and security-agent decision making.
-            </p>
-
-        </div>
-
-
-        <div class="hero-right">
-
-            <div class="hero-state">
-
-                <span class="hero-state-label">
-                    CURRENT SECURITY STATE
-                </span>
-
-                <strong id="heroState">
-                    WAITING FOR DATA
-                </strong>
-
-                <span id="heroStateText">
-                    Connecting to incident history...
-                </span>
-
-            </div>
-
-            <button class="refresh-btn" onclick="loadIncidents()">
-                ↻ Refresh
-            </button>
-
-        </div>
-
-    </section>
-
-
-    <!-- =====================================================
-         LIVE SESSION METRICS
-    ====================================================== -->
-
-    <section class="section-block">
-        <div class="section-heading">
-            <div>
-                <span class="section-kicker">LIVE SESSION</span>
-                <h3>Live Session Metrics</h3>
-            </div>
-            <span class="feed-status" id="liveSessionStatus">ACTIVE</span>
-        </div>
-
-        <div class="metrics-grid">
-            <div class="metric-card">
-                <div class="metric-icon blue">◉</div>
-                <div class="metric-content">
-                    <span>Total Flows</span>
-                    <strong id="liveTotalFlows">0</strong>
-                </div>
-            </div>
-
-            <div class="metric-card">
-                <div class="metric-icon green">✓</div>
-                <div class="metric-content">
-                    <span>Benign / Normal</span>
-                    <strong id="liveBenign">0</strong>
-                </div>
-            </div>
-
-            <div class="metric-card">
-                <div class="metric-icon amber">!</div>
-                <div class="metric-content">
-                    <span>Suspicious (ML/Agent)</span>
-                    <strong id="liveSuspicious">0</strong>
-                </div>
-            </div>
-
-            <div class="metric-card critical-card">
-                <div class="metric-icon red">!</div>
-                <div class="metric-content">
-                    <span>Confirmed Attacks</span>
-                    <strong id="liveAttacks">0</strong>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <!-- =====================================================
-         SECURITY METRICS (HISTORICAL)
-    ====================================================== -->
-
-    <section class="section-block" style="margin-top: 40px;">
-        <div class="section-heading">
-            <div>
-                <span class="section-kicker">INCIDENT HISTORY</span>
-                <h3>Permanent Incident Statistics</h3>
-            </div>
-        </div>
-
-        <div class="metrics-grid">
-            <div class="metric-card">
-                <div class="metric-icon blue">◉</div>
-                <div class="metric-content">
-                    <span>Total Incidents</span>
-                    <strong id="totalIncidents">0</strong>
-                </div>
-            </div>
-
-            <div class="metric-card">
-                <div class="metric-icon amber">!</div>
-                <div class="metric-content">
-                    <span>Suspicious</span>
-                    <strong id="suspiciousIncidents">0</strong>
-                </div>
-            </div>
-
-            <div class="metric-card">
-                <div class="metric-icon orange">⚠</div>
-                <div class="metric-content">
-                    <span>High Threats</span>
-                    <strong id="highThreats">0</strong>
-                </div>
-            </div>
-
-            <div class="metric-card critical-card">
-                <div class="metric-icon red">!</div>
-                <div class="metric-content">
-                    <span>Critical Threats</span>
-                    <strong id="criticalThreats">0</strong>
-                </div>
-            </div>
-        </div>
-    </section>
-
-
-    <!-- =====================================================
-         AI DECISION ENGINE
-    ====================================================== -->
-
-    <section class="section-block">
-
-        <div class="section-heading">
-
-            <div>
-                <span class="section-kicker">
-                    AI SECURITY LAYER
-                </span>
-
-                <h3>AI Decision Engine</h3>
-            </div>
-
-            <span class="connected-badge">
-                ● CONNECTED
-            </span>
-
-        </div>
-
-
-        <div class="ai-engine-grid">
-
-            <!-- ML -->
-
-            <div class="ai-card">
-
-                <div class="ai-card-header">
-                    <span class="ai-number">01</span>
-                    <span>ML DETECTION</span>
-                </div>
-
-                <div class="ai-value" id="mlProbability">
-                    --
-                </div>
-
-                <div class="ai-label">
-                    Attack Probability
-                </div>
-
-                <div class="progress-track">
-
-                    <div
-                        class="progress-fill"
-                        id="mlProgress"
-                        style="width: 0%;">
-                    </div>
-
-                </div>
-
-                <p>
-                    XGBoost binary classifier
-                </p>
-
-            </div>
-
-
-            <!-- Threat Engine -->
-
-            <div class="ai-card">
-
-                <div class="ai-card-header">
-                    <span class="ai-number">02</span>
-                    <span>THREAT ENGINE</span>
-                </div>
-
-                <div
-                    class="decision-value"
-                    id="threatEngineDecision">
-                    --
-                </div>
-
-                <div class="ai-label">
-                    Contextual Assessment
-                </div>
-
-                <div class="mini-status" id="threatEngineAction">
-                    --
-                </div>
-
-                <p>
-                    Multi-flow behavioral analysis
-                </p>
-
-            </div>
-
-
-            <!-- Security Agent -->
-
-            <div class="ai-card agent-card">
-
-                <div class="ai-card-header">
-                    <span class="ai-number">03</span>
-                    <span>SECURITY AGENT</span>
-                </div>
-
-                <div
-                    class="decision-value"
-                    id="agentDecision">
-                    --
-                </div>
-
-                <div class="ai-label">
-                    Final AI Decision
-                </div>
-
-                <div
-                    class="mini-status agent-status"
-                    id="agentAction">
-                    --
-                </div>
-
-                <p>
-                    Context-aware security reasoning
-                </p>
-
-            </div>
-
-        </div>
-
-
-        <!-- Agent Reason -->
-
-        <div class="agent-reason-panel">
-
-            <div class="reason-title">
-                <span>◈</span>
-                SECURITY AGENT REASONING
-            </div>
-
-            <p id="agentReason">
-                Select a security event to view the agent's reasoning.
-            </p>
-
-        </div>
-
-    </section>
-
-
-    <!-- =====================================================
-         DETECTION PIPELINE
-    ====================================================== -->
-
-    <section class="section-block">
-
-        <div class="section-heading">
-
-            <div>
-                <span class="section-kicker">
-                    SECURITY ARCHITECTURE
-                </span>
-
-                <h3>Detection Pipeline</h3>
-            </div>
-
-        </div>
-
-
-        <div class="pipeline">
-
-            <div class="pipeline-step">
-
-                <div class="pipeline-icon">
-                    01
-                </div>
-
-                <div>
-                    <strong>Network Traffic</strong>
-                    <span>Live packet flows</span>
-                </div>
-
-            </div>
-
-
-            <div class="pipeline-arrow">
-                →
-            </div>
-
-
-            <div class="pipeline-step">
-
-                <div class="pipeline-icon">
-                    02
-                </div>
-
-                <div>
-                    <strong>XGBoost</strong>
-                    <span>ML detection</span>
-                </div>
-
-            </div>
-
-
-            <div class="pipeline-arrow">
-                →
-            </div>
-
-
-            <div class="pipeline-step">
-
-                <div class="pipeline-icon">
-                    03
-                </div>
-
-                <div>
-                    <strong>Threat Engine</strong>
-                    <span>Context analysis</span>
-                </div>
-
-            </div>
-
-
-            <div class="pipeline-arrow">
-                →
-            </div>
-
-
-            <div class="pipeline-step agent-pipeline">
-
-                <div class="pipeline-icon">
-                    04
-                </div>
-
-                <div>
-                    <strong>Security Agent</strong>
-                    <span>Final decision</span>
-                </div>
-
-            </div>
-
-        </div>
-
-    </section>
-
-
-    <!-- =====================================================
-         LIVE TRAFFIC FEED
-    ====================================================== -->
-
-    <section class="section-block">
-        <div class="section-heading">
-            <div>
-                <span class="section-kicker">LIVE TELEMETRY</span>
-                <h3>Live Security Traffic</h3>
-            </div>
-            <span class="feed-status">MONITORING LIVE FLOWS</span>
-        </div>
-
-        <div class="table-container">
-            <table class="incident-table" id="liveTrafficTable">
-                <thead>
-                    <tr>
-                        <th>TIME</th>
-                        <th>SOURCE</th>
-                        <th>DESTINATION</th>
-                        <th>PROTOCOL</th>
-                        <th>ML PREDICTION</th>
-                        <th>AGENT DECISION</th>
-                    </tr>
-                </thead>
-                <tbody id="liveTrafficBody">
-                    <tr>
-                        <td colspan="6" class="empty-message">Waiting for live traffic...</td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-    </section>
-
-
-    <!-- =====================================================
-         INCIDENT FEED
-    ====================================================== -->
-
-    <section class="section-block">
-
-        <div class="section-heading">
-
-            <div>
-                <span class="section-kicker">
-                    LIVE TELEMETRY
-                </span>
-
-                <h3>Security Incident Feed</h3>
-            </div>
-
-            <span class="feed-status">
-                INCIDENT HISTORY CONNECTED
-            </span>
-
-        </div>
-
-
-        <div class="table-container">
-
-            <table class="incident-table">
-
-                <thead>
-
-                    <tr>
-
-                        <th>TIME</th>
-                        <th>SOURCE</th>
-                        <th>DESTINATION</th>
-                        <th>PROTOCOL</th>
-                        <th>PROBABILITY</th>
-                        <th>PREDICTION</th>
-                        <th>SEVERITY</th>
-                        <th>ACTION</th>
-                        <th>AGENT</th>
-
-                    </tr>
-
-                </thead>
-
-
-                <tbody id="incidentTableBody">
-
-                    <tr>
-
-                        <td colspan="9" class="empty-message">
-                            Loading incident history...
-                        </td>
-
-                    </tr>
-
-                </tbody>
-
-            </table>
-
-        </div>
-
-    </section>
-
-
-    <!-- =====================================================
-         SELECTED SECURITY EVENT
-    ====================================================== -->
-
-    <section class="section-block">
-
-        <div class="section-heading">
-
-            <div>
-                <span class="section-kicker">
-                    EVENT ANALYSIS
-                </span>
-
-                <h3>Selected Security Event</h3>
-            </div>
-
-            <span
-                id="selectedSeverityBadge"
-                class="severity-badge">
-                --
-            </span>
-
-        </div>
-
-
-        <div class="selected-event">
-
-            <!-- Identity -->
-
-            <div class="event-identity">
-
-                <div class="identity-item">
-
-                    <span>SOURCE IP</span>
-
-                    <strong id="selectedSource">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div class="identity-arrow">
-                    →
-                </div>
-
-
-                <div class="identity-item">
-
-                    <span>DESTINATION IP</span>
-
-                    <strong id="selectedDestination">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div class="identity-item">
-
-                    <span>PROTOCOL</span>
-
-                    <strong id="selectedProtocol">
-                        --
-                    </strong>
-
-                </div>
-
-            </div>
-
-
-            <!-- Traffic metrics -->
-
-            <div class="event-metrics">
-
-                <div class="event-metric">
-
-                    <span>PACKETS / 30s</span>
-
-                    <strong id="selectedPackets">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div class="event-metric">
-
-                    <span>BYTES / 30s</span>
-
-                    <strong id="selectedBytes">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div class="event-metric">
-
-                    <span>SUSPICIOUS FLOWS</span>
-
-                    <strong id="selectedFlows">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div class="event-metric">
-
-                    <span>DESTINATIONS</span>
-
-                    <strong id="selectedDestinations">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div class="event-metric">
-
-                    <span>AVG PROBABILITY</span>
-
-                    <strong id="selectedAverageProbability">
-                        --
-                    </strong>
-
-                </div>
-
-            </div>
-
-
-            <!-- Final decision -->
-
-            <div class="final-decision">
-
-                <div>
-
-                    <span class="decision-label">
-                        SECURITY AGENT DECISION
-                    </span>
-
-                    <strong id="selectedAgentDecision">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div>
-
-                    <span class="decision-label">
-                        RECOMMENDED ACTION
-                    </span>
-
-                    <strong id="selectedAgentAction">
-                        --
-                    </strong>
-
-                </div>
-
-
-                <div class="decision-reason">
-
-                    <span class="decision-label">
-                        REASONING
-                    </span>
-
-                    <p id="selectedAgentReason">
-                        --
-                    </p>
-
-                </div>
-
-            </div>
-
-        </div>
-
-    </section>
-
-
-    <!-- =====================================================
-         OFFLINE CSV ANALYSIS
-    ====================================================== -->
-
-    <section class="section-block csv-section">
-
-        <div class="section-heading">
-
-            <div>
-
-                <span class="section-kicker">
-                    OFFLINE ANALYSIS
-                </span>
-
-                <h3>CSV Traffic Analysis</h3>
-
-                <p>
-                    Upload a network-flow CSV to run the trained
-                    XGBoost detection model.
-                </p>
-
-            </div>
-
-        </div>
-
-
-        <div class="upload-panel">
-
-            <input
-                type="file"
-                id="csvFile"
-                accept=".csv">
-
-            <button
-                class="analyze-btn"
-                onclick="analyzeCSV()">
-
-                Analyze CSV
-
-            </button>
-
-        </div>
-
-
-        <div
-            id="csvResult"
-            class="csv-result">
-        </div>
-
-    </section>
-
-</main>
-
-
-<!-- =========================================================
-     FOOTER
-========================================================== -->
-
-<footer class="footer">
-
-    <div>
-        <strong>Aegis AI Overwatch</strong>
-        <span>Release 1.0</span>
+    <p class="side-motto">Monitor. Detect. Analyze. Respond.</p>
+  </aside>
+
+  <!-- ================= MAIN ================= -->
+  <div class="main-col">
+
+    <header class="topbar" id="overview">
+      <div>
+        <h1>Welcome back, <span id="welcomeName">Admin</span> <span aria-hidden="true">👋</span></h1>
+        <p>Real-time network security monitoring with AI-powered threat analysis</p>
+      </div>
+      <div class="topbar-right">
+        <span class="live-pill"><span class="status-dot"></span>Live Monitoring</span>
+        <span class="mode-pill" id="modePill">Checking…</span>
+        <span class="user-chip"><span class="avatar" id="avatarInitial">A</span><span id="userEmail">admin</span></span>
+        <a class="logout-btn" href="{{ url_for('logout') }}">Logout</a>
+      </div>
+    </header>
+
+    <div class="hero-state-bar">
+      <div>
+        <span class="kicker">CURRENT SECURITY STATE</span>
+        <strong id="heroState">WAITING FOR DATA</strong>
+        <span id="heroStateText">Connecting to incident history…</span>
+      </div>
+      <button class="refresh-btn" id="refreshBtn" type="button">↻ Refresh</button>
     </div>
 
-    <div>
-        AI-assisted DDoS detection and contextual threat analysis
-    </div>
+    <!-- Stat cards: values from /api/live-stats + /api/incident-summary.
+         Sparklines are cumulative counts derived from /api/traffic rows. -->
+    <section class="stat-grid" aria-label="Key metrics">
+      <article class="stat-card blue">
+        <div class="stat-head"><span class="stat-ico">◉</span><span>Total Traffic Flows</span></div>
+        <strong id="statTotal">—</strong>
+        <p class="stat-sub" id="statTotalSub">live session</p>
+        <svg class="spark" id="sparkTotal" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </article>
+      <article class="stat-card green">
+        <div class="stat-head"><span class="stat-ico">✓</span><span>Normal Traffic</span></div>
+        <strong id="statBenign">—</strong>
+        <p class="stat-sub" id="statBenignSub">—</p>
+        <svg class="spark" id="sparkBenign" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </article>
+      <article class="stat-card red">
+        <div class="stat-head"><span class="stat-ico">⚠</span><span>ML-Suspicious</span></div>
+        <strong id="statMlSuspicious">—</strong>
+        <p class="stat-sub" id="statMlSub">—</p>
+        <svg class="spark" id="sparkMl" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </article>
+      <article class="stat-card amber">
+        <div class="stat-head"><span class="stat-ico">⛨</span><span>Security-Agent Suspicious</span></div>
+        <strong id="statAgentSuspicious">—</strong>
+        <p class="stat-sub" id="statAgentSub">from incident history</p>
+        <svg class="spark" id="sparkAgent" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </article>
+      <article class="stat-card violet">
+        <div class="stat-head"><span class="stat-ico">🔔</span><span>Confirmed Incidents</span></div>
+        <strong id="statIncidents">—</strong>
+        <p class="stat-sub" id="statIncidentsSub">—</p>
+        <svg class="spark" id="sparkIncidents" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"></svg>
+      </article>
+    </section>
 
-</footer>
+    <!-- Chart row -->
+    <section class="grid-3" id="traffic-overview">
+      <article class="panel">
+        <div class="panel-head">
+          <h2>▥ Network Traffic Overview</h2>
+          <span class="panel-note" id="chartNote">latest traffic rows</span>
+        </div>
+        <div class="legend">
+          <span><i class="dot green"></i>Normal</span>
+          <span><i class="dot amber"></i>Suspicious</span>
+          <span><i class="dot red"></i>Incidents</span>
+        </div>
+        <svg id="trafficChart" class="traffic-chart" viewBox="0 0 640 260" role="img"
+             aria-label="Line chart of normal, suspicious and incident flows derived from the latest traffic rows"></svg>
+        <p class="panel-foot" id="chartFoot">Waiting for traffic data…</p>
+      </article>
 
+      <article class="panel" id="distribution">
+        <div class="panel-head"><h2>◔ Traffic Distribution</h2></div>
+        <div class="donut-wrap">
+          <svg id="donut" viewBox="0 0 180 180" role="img" aria-label="Protocol distribution donut chart"></svg>
+          <div class="donut-center"><strong id="donutCenter">—</strong><span id="donutCenterSub">flows</span></div>
+        </div>
+        <ul class="donut-legend" id="donutLegend"></ul>
+        <p class="panel-foot">Counted from the latest traffic rows.</p>
+      </article>
 
-<!-- =========================================================
-     JAVASCRIPT
-========================================================== -->
+      <article class="panel">
+        <div class="panel-head"><h2>▤ Model Results</h2></div>
+        <div class="model-card">
+          <span class="model-ico">▥</span>
+          <div>
+            <strong>XGBoost</strong>
+            <span>Binary Detection · latest rows</span>
+          </div>
+          <div class="model-value">
+            <strong id="xgbValue">—</strong>
+            <span id="xgbVerdict">waiting</span>
+          </div>
+        </div>
+        <p class="panel-foot" id="xgbFoot">Average attack probability across the latest traffic rows.</p>
+        <div class="model-card">
+          <span class="model-ico green">♣</span>
+          <div>
+            <strong>Random Forest</strong>
+            <span>Attack Type Classification</span>
+          </div>
+          <div class="model-value">
+            <strong class="muted-value">Local only</strong>
+            <span>not in API yet</span>
+          </div>
+        </div>
+        <p class="panel-foot">The Random Forest runs in the local realtime monitor; its result is not exposed by this API yet, so no number is shown here.</p>
+      </article>
+    </section>
+
+    <!-- Pipeline + threat -->
+    <section class="grid-2" id="pipeline">
+      <article class="panel">
+        <div class="panel-head"><h2>⛓ Detection Pipeline</h2></div>
+        <ol class="pipeline">
+          <li><span class="pipe-ico green">▦</span><strong>Network Traffic</strong><small>Live packet flows</small></li>
+          <li><span class="pipe-ico blue">⚙</span><strong>Feature Extraction</strong><small>81 flow features</small></li>
+          <li><span class="pipe-ico violet">▥</span><strong>XGBoost Detection</strong><small>Attack or normal</small></li>
+          <li><span class="pipe-ico amber">♣</span><strong>Random Forest</strong><small>Attack type (local)</small></li>
+          <li><span class="pipe-ico green">⛨</span><strong>Threat Engine</strong><small>Context analysis</small></li>
+          <li><span class="pipe-ico violet">🤖</span><strong>Security Agent</strong><small>Final decision</small></li>
+          <li><span class="pipe-ico blue">▣</span><strong>AEGIS Dashboard</strong><small>Alert &amp; respond</small></li>
+        </ol>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head"><h2>⛨ Threat Analysis</h2><span class="panel-note">latest incident</span></div>
+        <div class="threat-box">
+          <div>
+            <span class="kicker">STATUS</span>
+            <strong id="threatStatus">—</strong>
+            <p>Recommended action: <button class="action-btn" id="threatAction" type="button">—</button></p>
+          </div>
+          <ul class="threat-checks" id="threatChecks"></ul>
+        </div>
+        <p class="panel-foot" id="threatReason">Waiting for incident data…</p>
+      </article>
+    </section>
+
+    <!-- AI decision engine (latest incident) -->
+    <section class="panel" aria-label="AI decision engine">
+      <div class="panel-head"><h2>AI Decision Engine</h2><span class="panel-note">latest incident</span></div>
+      <div class="decision-grid">
+        <div class="decision-card">
+          <span class="kicker">01 · ML DETECTION</span>
+          <strong id="mlProbability">—</strong>
+          <div class="prob-bar"><span id="mlProgress"></span></div>
+          <small>Attack probability · XGBoost binary classifier</small>
+        </div>
+        <div class="decision-card">
+          <span class="kicker">02 · THREAT ENGINE</span>
+          <strong id="threatEngineDecision">—</strong>
+          <small>Contextual assessment</small>
+          <span class="pill" id="threatEngineAction">—</span>
+        </div>
+        <div class="decision-card">
+          <span class="kicker">03 · SECURITY AGENT</span>
+          <strong id="agentDecision">—</strong>
+          <small>Final AI decision</small>
+          <span class="pill" id="agentAction">—</span>
+        </div>
+      </div>
+      <p class="agent-reason"><strong>Security Agent reasoning:</strong> <span id="agentReason">—</span></p>
+    </section>
+
+    <!-- Incidents + CSV + live traffic -->
+    <section class="grid-3b">
+      <article class="panel" id="incidents">
+        <div class="panel-head">
+          <h2>⚠ Recent Security Incidents</h2>
+          <span class="panel-note" id="incidentSummaryNote"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Severity</th><th>Source IP</th><th>Destination IP</th><th>Action</th></tr></thead>
+            <tbody id="incidentTableBody"><tr><td colspan="5" class="empty">Loading incidents…</td></tr></tbody>
+          </table>
+        </div>
+        <p class="panel-foot">Click an incident to inspect it below.</p>
+      </article>
+
+      <article class="panel" id="csv">
+        <div class="panel-head"><h2>▤ CSV Analysis</h2></div>
+        <p class="panel-sub">Upload a network-flow CSV to run the trained XGBoost detection model.</p>
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="csvFile" accept=".csv" hidden>
+          <span class="drop-ico">⇪</span>
+          <strong>Drag &amp; drop a CSV file here</strong>
+          <small>or click to upload</small>
+          <small class="drop-name" id="csvName"></small>
+        </label>
+        <button class="primary-btn" id="analyzeBtn" type="button">Analyze CSV</button>
+        <div id="csvResult" class="csv-result"></div>
+      </article>
+
+      <article class="panel" id="live-traffic">
+        <div class="panel-head">
+          <h2>≋ Live Traffic</h2>
+          <span class="panel-note" id="liveTrafficNote">latest flows</span>
+        </div>
+        <div class="table-wrap tall">
+          <table>
+            <thead><tr><th>Src IP</th><th>Dst IP</th><th>Protocol</th><th>Result</th><th>Action</th></tr></thead>
+            <tbody id="liveTrafficBody"><tr><td colspan="5" class="empty">Loading traffic…</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- Selected incident -->
+    <section class="panel" id="selectedPanel" hidden>
+      <div class="panel-head">
+        <h2>Selected Security Event</h2>
+        <span class="pill" id="selectedSeverityBadge">—</span>
+      </div>
+      <p class="selected-route">
+        <strong id="selectedSource">—</strong><span class="route-arrow">→</span>
+        <strong id="selectedDestination">—</strong>
+        <span class="pill blue" id="selectedProtocol">—</span>
+      </p>
+      <div class="selected-grid">
+        <div><span>Packets / 30s</span><strong id="selectedPackets">—</strong></div>
+        <div><span>Bytes / 30s</span><strong id="selectedBytes">—</strong></div>
+        <div><span>Suspicious flows</span><strong id="selectedFlows">—</strong></div>
+        <div><span>Destinations</span><strong id="selectedDestinations">—</strong></div>
+        <div><span>Avg probability</span><strong id="selectedAverageProbability">—</strong></div>
+      </div>
+      <div class="selected-grid three">
+        <div><span>Security Agent decision</span><strong id="selectedAgentDecision">—</strong></div>
+        <div><span>Recommended action</span><strong id="selectedAgentAction">—</strong></div>
+        <div><span>Reasoning</span><p id="selectedAgentReason">—</p></div>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="panel" id="settings">
+      <div class="panel-head"><h2>⚙ Settings</h2></div>
+      <div class="settings-grid">
+        <div><span>Mode</span><strong id="settingMode">—</strong></div>
+        <div><span>Model loaded on server</span><strong id="settingModel">—</strong></div>
+        <div><span>Signed in as</span><strong id="settingUser">—</strong></div>
+        <div><span>Auto-refresh</span><strong>Every 10 seconds</strong></div>
+      </div>
+      <p class="panel-foot">Admin email, password and secret key are set with environment variables
+        (<code>ADMIN_EMAIL</code>, <code>ADMIN_PASSWORD</code>, <code>SECRET_KEY</code>) — never in code.
+        In demo mode the dashboard shows clearly labelled simulated data; run locally with
+        <code>models/</code> present for real detection.</p>
+    </section>
+
+    <footer class="footer">
+      <span>Aegis AI Overwatch · Release 1.0</span>
+      <span>AI-assisted DDoS detection and contextual threat analysis</span>
+    </footer>
+  </div>
+</div>
 
 <script>
-
-    let incidents = [];
-    let selectedIncident = null;
-
-
-    /* =====================================================
-       LOAD INCIDENTS
-    ====================================================== */
-
-    async function loadIncidents() {
-
-        try {
-
-            const response =
-                await fetch("/api/incidents");
-
-
-            if (!response.ok) {
-
-                throw new Error(
-                    "Failed to load incident history."
-                );
-
-            }
-
-
-            const data =
-                await response.json();
-
-
-            /*
-             * Flask returns:
-             *
-             * {
-             *     "incidents": [...]
-             * }
-             */
-
-            incidents =
-                Array.isArray(data.incidents)
-                    ? data.incidents
-                    : [];
-
-
-            renderIncidents(incidents);
-
-            updateOverview(incidents);
-
-
-            if (incidents.length > 0) {
-
-                /*
-                 * Keep the currently selected incident
-                 * when the 5-second refresh happens.
-                 *
-                 * If there is no selection yet, select
-                 * the latest incident.
-                 */
-
-                if (selectedIncident) {
-
-                    const selectedIndex =
-                        incidents.findIndex(
-                            incident =>
-                                getIncidentKey(incident) ===
-                                getIncidentKey(selectedIncident)
-                        );
-
-
-                    if (selectedIndex !== -1) {
-
-                        selectIncident(
-                            incidents[selectedIndex]
-                        );
-
-                    }
-
-                    else {
-
-                        selectIncident(
-                            incidents[0]
-                        );
-
-                    }
-
-                }
-
-                else {
-
-                    selectIncident(
-                        incidents[0]
-                    );
-
-                }
-
-            }
-
-            else {
-
-                selectedIncident = null;
-
-                updateHero(null);
-
-            }
-
-
-        }
-
-        catch (error) {
-
-            console.error(
-                "Error loading incidents:",
-                error
-            );
-
-
-            document.getElementById(
-                "incidentTableBody"
-            ).innerHTML = `
-
-                <tr>
-
-                    <td
-                        colspan="9"
-                        class="empty-message">
-
-                        Unable to load incident history.
-
-                    </td>
-
-                </tr>
-
-            `;
-
-
-            document.getElementById(
-                "heroState"
-            ).textContent =
-                "CONNECTION ERROR";
-
-
-            document.getElementById(
-                "heroStateText"
-            ).textContent =
-                "Unable to retrieve incident history.";
-
-        }
-
-    }
-
-
-    /* =====================================================
-       INCIDENT UNIQUE KEY
-    ====================================================== */
-
-    function getIncidentKey(incident) {
-
-        if (!incident) {
-            return "";
-        }
-
-
-        return [
-            incident.timestamp || "",
-            incident.source_ip || "",
-            incident.destination_ip || "",
-            incident.protocol || "",
-            incident.packet_count || "",
-            incident.byte_count || "",
-            incident.attack_probability || ""
-        ].join("|");
-
-    }
-
-
-    /* =====================================================
-       RENDER INCIDENT TABLE
-    ====================================================== */
-
-    function renderIncidents(data) {
-
-        const tableBody =
-            document.getElementById(
-                "incidentTableBody"
-            );
-
-
-        if (
-            !Array.isArray(data) ||
-            data.length === 0
-        ) {
-
-            tableBody.innerHTML = `
-
-                <tr>
-
-                    <td
-                        colspan="9"
-                        class="empty-message">
-
-                        No security incidents recorded.
-
-                    </td>
-
-                </tr>
-
-            `;
-
-            return;
-
-        }
-
-
-        const latestIncidents =
-            data.slice(0, 20);
-
-
-        tableBody.innerHTML =
-            latestIncidents.map(
-                (incident, index) => {
-
-                    const probability =
-                        Number(
-                            incident.attack_probability || 0
-                        ) * 100;
-
-
-                    const severity =
-                        String(
-                            incident.severity || "UNKNOWN"
-                        ).toUpperCase();
-
-
-                    const prediction =
-                        String(
-                            incident.prediction || "UNKNOWN"
-                        ).toUpperCase();
-
-
-                    const action =
-                        String(
-                            incident.action || "UNKNOWN"
-                        ).toUpperCase();
-
-
-                    const agentDecision =
-                        String(
-                            incident.agent_decision || "UNKNOWN"
-                        ).toUpperCase();
-
-
-                    const isSelected =
-                        selectedIncident &&
-                        getIncidentKey(incident) ===
-                        getIncidentKey(selectedIncident);
-
-
-                    return `
-
-                        <tr
-                            class="incident-row ${
-                                isSelected
-                                    ? "incident-selected"
-                                    : ""
-                            }"
-                            onclick="selectIncident(
-                                incidents[${index}]
-                            )">
-
-                            <td>
-
-                                <div class="incident-time">
-
-                                    ${
-                                        isSelected
-                                            ? `
-                                                <span
-                                                    class="selected-indicator"
-                                                    title="Selected incident">
-                                                    ●
-                                                </span>
-                                              `
-                                            : ""
-                                    }
-
-                                    <span>
-                                        ${
-                                            incident.timestamp ||
-                                            "--"
-                                        }
-                                    </span>
-
-                                </div>
-
-                            </td>
-
-
-                            <td class="ip-cell">
-                                ${
-                                    incident.source_ip ||
-                                    "--"
-                                }
-                            </td>
-
-
-                            <td class="ip-cell">
-                                ${
-                                    incident.destination_ip ||
-                                    "--"
-                                }
-                            </td>
-
-
-                            <td>
-
-                                <span class="protocol-tag">
-                                    ${
-                                        incident.protocol ||
-                                        "--"
-                                    }
-                                </span>
-
-                            </td>
-
-
-                            <td>
-
-                                <div class="probability-cell">
-
-                                    <span>
-                                        ${
-                                            probability.toFixed(2)
-                                        }%
-                                    </span>
-
-                                    <div class="table-progress">
-
-                                        <div
-                                            style="
-                                                width:${Math.min(
-                                                    probability,
-                                                    100
-                                                )}%;
-                                            ">
-                                        </div>
-
-                                    </div>
-
-                                </div>
-
-                            </td>
-
-
-                            <td>
-
-                                <span class="
-                                    prediction-badge
-                                    ${getPredictionClass(prediction)}
-                                ">
-
-                                    ${formatDecision(prediction)}
-
-                                </span>
-
-                            </td>
-
-
-                            <td>
-
-                                <span class="
-                                    severity-badge
-                                    ${getSeverityClass(severity)}
-                                ">
-
-                                    ${formatDecision(severity)}
-
-                                </span>
-
-                            </td>
-
-
-                            <td>
-
-                                <span class="
-                                    action-badge
-                                    ${getActionClass(action)}
-                                ">
-
-                                    ${formatDecision(action)}
-
-                                </span>
-
-                            </td>
-
-
-                            <td>
-
-                                <span class="
-                                    agent-badge
-                                    ${getAgentClass(agentDecision)}
-                                ">
-
-                                    ${formatDecision(
-                                        agentDecision
-                                    )}
-
-                                </span>
-
-                            </td>
-
-                        </tr>
-
-                    `;
-
-                }
-            ).join("");
-
-    }
-
-
-    /* =====================================================
-       UPDATE OVERVIEW
-    ====================================================== */
-
-    function updateOverview(data) {
-
-        if (!Array.isArray(data)) {
-            return;
-        }
-
-
-        const total =
-            data.length;
-
-
-        const suspicious =
-            data.filter(
-                incident => {
-
-                    const prediction =
-                        String(
-                            incident.prediction || ""
-                        ).toUpperCase();
-
-
-                    return (
-                        prediction === "SUSPICIOUS" ||
-                        prediction === "CONFIRMED_ATTACK"
-                    );
-
-                }
-            ).length;
-
-
-        const high =
-            data.filter(
-                incident =>
-                    String(
-                        incident.severity || ""
-                    ).toUpperCase() === "HIGH"
-            ).length;
-
-
-        const critical =
-            data.filter(
-                incident =>
-                    String(
-                        incident.severity || ""
-                    ).toUpperCase() === "CRITICAL"
-            ).length;
-
-
-        document.getElementById(
-            "totalIncidents"
-        ).textContent =
-            total;
-
-
-        document.getElementById(
-            "suspiciousIncidents"
-        ).textContent =
-            suspicious;
-
-
-        document.getElementById(
-            "highThreats"
-        ).textContent =
-            high;
-
-
-        document.getElementById(
-            "criticalThreats"
-        ).textContent =
-            critical;
-
-    }
-
-
-    /* =====================================================
-       UPDATE HERO
-    ====================================================== */
-
-    function updateHero(incident) {
-
-        const state =
-            document.getElementById(
-                "heroState"
-            );
-
-
-        const stateText =
-            document.getElementById(
-                "heroStateText"
-            );
-
-
-        if (!incident) {
-
-            state.textContent =
-                "NO ACTIVE INCIDENT";
-
-
-            stateText.textContent =
-                "System is monitoring network traffic.";
-
-            return;
-
-        }
-
-
-        const decision =
-            String(
-                incident.agent_decision ||
-                incident.prediction ||
-                ""
-            ).toUpperCase();
-
-
-        if (
-            decision ===
-            "CONFIRMED_ATTACK"
-        ) {
-
-            state.textContent =
-                "CRITICAL THREAT";
-
-
-            stateText.textContent =
-                "Security Agent has confirmed suspicious activity.";
-
-        }
-
-        else if (
-            decision ===
-            "SUSPICIOUS"
-        ) {
-
-            state.textContent =
-                "THREAT DETECTED";
-
-
-            stateText.textContent =
-                "Suspicious activity is under monitoring.";
-
-        }
-
-        else {
-
-            state.textContent =
-                "MONITORING";
-
-
-            stateText.textContent =
-                "Network traffic is being monitored.";
-
-        }
-
-    }
-
-
-    /* =====================================================
-       SELECT INCIDENT
-    ====================================================== */
-
-    function selectIncident(incident) {
-
-        if (!incident) {
-            return;
-        }
-
-
-        selectedIncident =
-            incident;
-
-
-        /*
-         * Re-render the table so the selected
-         * incident gets highlighted.
-         */
-
-        renderIncidents(incidents);
-
-
-        updateHero(incident);
-
-
-        const probability =
-            Number(
-                incident.attack_probability || 0
-            ) * 100;
-
-
-        const averageProbability =
-            Number(
-                incident.average_attack_probability_30s ||
-                incident.attack_probability ||
-                0
-            ) * 100;
-
-
-        /* =================================================
-           AI ENGINE
-        ================================================= */
-
-        document.getElementById(
-            "mlProbability"
-        ).textContent =
-            probability.toFixed(2) + "%";
-
-
-        document.getElementById(
-            "mlProgress"
-        ).style.width =
-            Math.min(
-                probability,
-                100
-            ) + "%";
-
-
-        document.getElementById(
-            "threatEngineDecision"
-        ).textContent =
-            formatDecision(
-                incident.prediction || "--"
-            );
-
-
-        document.getElementById(
-            "threatEngineAction"
-        ).textContent =
-            formatDecision(
-                incident.action || "--"
-            );
-
-
-        document.getElementById(
-            "agentDecision"
-        ).textContent =
-            formatDecision(
-                incident.agent_decision || "--"
-            );
-
-
-        document.getElementById(
-            "agentAction"
-        ).textContent =
-            formatDecision(
-                incident.agent_action || "--"
-            );
-
-
-        document.getElementById(
-            "agentReason"
-        ).textContent =
-            incident.agent_reason ||
-            "No reasoning available.";
-
-
-        /* =================================================
-           SELECTED EVENT
-        ================================================= */
-
-        document.getElementById(
-            "selectedSource"
-        ).textContent =
-            incident.source_ip || "--";
-
-
-        document.getElementById(
-            "selectedDestination"
-        ).textContent =
-            incident.destination_ip || "--";
-
-
-        document.getElementById(
-            "selectedProtocol"
-        ).textContent =
-            incident.protocol || "--";
-
-
-        document.getElementById(
-            "selectedPackets"
-        ).textContent =
-            formatNumber(
-                incident.packets_30s ??
-                incident.packet_count
-            );
-
-
-        document.getElementById(
-            "selectedBytes"
-        ).textContent =
-            formatNumber(
-                incident.bytes_30s ??
-                incident.byte_count
-            );
-
-
-        document.getElementById(
-            "selectedFlows"
-        ).textContent =
-            formatNumber(
-                incident.suspicious_flows_30s
-            );
-
-
-        document.getElementById(
-            "selectedDestinations"
-        ).textContent =
-            formatNumber(
-                incident.unique_destinations_30s
-            );
-
-
-        document.getElementById(
-            "selectedAverageProbability"
-        ).textContent =
-            averageProbability.toFixed(2) + "%";
-
-
-        document.getElementById(
-            "selectedAgentDecision"
-        ).textContent =
-            formatDecision(
-                incident.agent_decision || "--"
-            );
-
-
-        document.getElementById(
-            "selectedAgentAction"
-        ).textContent =
-            formatDecision(
-                incident.agent_action || "--"
-            );
-
-
-        document.getElementById(
-            "selectedAgentReason"
-        ).textContent =
-            incident.agent_reason ||
-            "No reasoning available.";
-
-
-        /* =================================================
-           SEVERITY
-        ================================================= */
-
-        const severity =
-            String(
-                incident.severity || "--"
-            ).toUpperCase();
-
-
-        const severityBadge =
-            document.getElementById(
-                "selectedSeverityBadge"
-            );
-
-
-        severityBadge.textContent =
-            formatDecision(severity);
-
-
-        severityBadge.className =
-            "severity-badge " +
-            getSeverityClass(severity);
-
-    }
-
-
-    /* =====================================================
-       CSV ANALYSIS
-    ====================================================== */
-
-    async function analyzeCSV() {
-
-        const fileInput =
-            document.getElementById(
-                "csvFile"
-            );
-
-
-        const result =
-            document.getElementById(
-                "csvResult"
-            );
-
-
-        if (
-            !fileInput.files ||
-            fileInput.files.length === 0
-        ) {
-
-            result.innerHTML = `
-
-                <div class="csv-error">
-                    Please select a CSV file first.
-                </div>
-
-            `;
-
-            return;
-
-        }
-
-
-        const formData =
-            new FormData();
-
-
-        formData.append(
-            "file",
-            fileInput.files[0]
-        );
-
-
-        result.innerHTML = `
-
-            <div class="csv-loading">
-                Analyzing CSV traffic...
-            </div>
-
-        `;
-
-
-        try {
-
-            const response =
-                await fetch(
-                    "/api/upload",
-                    {
-                        method: "POST",
-                        body: formData
-                    }
-                );
-
-
-            const data =
-                await response.json();
-
-
-            if (!response.ok) {
-
-                throw new Error(
-                    data.error ||
-                    "CSV analysis failed."
-                );
-
-            }
-
-
-            result.innerHTML = `
-
-                <div class="csv-success">
-
-                    <strong>
-                        CSV Analysis Complete
-                    </strong>
-
-                    <div class="csv-results-grid">
-
-                        <div>
-
-                            <span>
-                                Rows Analyzed
-                            </span>
-
-                            <strong>
-                                ${data.total_rows ?? "--"}
-                            </strong>
-
-                        </div>
-
-
-                        <div>
-
-                            <span>
-                                Predicted Attacks
-                            </span>
-
-                            <strong>
-                                ${data.attack_traffic ?? "--"}
-                            </strong>
-
-                        </div>
-
-
-                        <div>
-
-                            <span>
-                                Attack Percentage
-                            </span>
-
-                            <strong>
-
-                                ${
-                                    data.attack_percentage !==
-                                    undefined
-
-                                    ? Number(
-                                        data.attack_percentage
-                                      ).toFixed(2) + "%"
-
-                                    : "--"
-                                }
-
-                            </strong>
-
-                        </div>
-
-                    </div>
-
-                </div>
-
-            `;
-
-        }
-
-        catch (error) {
-
-            console.error(
-                "CSV analysis error:",
-                error
-            );
-
-
-            result.innerHTML = `
-
-                <div class="csv-error">
-
-                    ${error.message}
-
-                </div>
-
-            `;
-
-        }
-
-    }
-
-
-    /* =====================================================
-       FORMATTING HELPERS
-    ====================================================== */
-
-    function formatNumber(value) {
-
-        if (
-            value === null ||
-            value === undefined ||
-            value === ""
-        ) {
-
-            return "--";
-
-        }
-
-
-        const number =
-            Number(value);
-
-
-        if (Number.isNaN(number)) {
-
-            return value;
-
-        }
-
-
-        return number.toLocaleString();
-
-    }
-
-
-    function formatDecision(value) {
-
-        if (
-            value === null ||
-            value === undefined ||
-            value === ""
-        ) {
-
-            return "--";
-
-        }
-
-
-        return String(value)
-            .replaceAll("_", " ")
-            .toLowerCase()
-            .replace(
-                /\b\w/g,
-                character =>
-                    character.toUpperCase()
-            );
-
-    }
-
-
-    function getSeverityClass(severity) {
-
-        severity =
-            String(severity)
-                .toUpperCase();
-
-
-        if (
-            severity ===
-            "CRITICAL"
-        ) {
-
-            return "severity-critical";
-
-        }
-
-
-        if (
-            severity ===
-            "HIGH"
-        ) {
-
-            return "severity-high";
-
-        }
-
-
-        if (
-            severity ===
-            "MEDIUM"
-        ) {
-
-            return "severity-medium";
-
-        }
-
-
-        if (
-            severity ===
-            "LOW"
-        ) {
-
-            return "severity-low";
-
-        }
-
-
-        return "";
-
-    }
-
-
-    function getPredictionClass(prediction) {
-
-        prediction =
-            String(prediction)
-                .toUpperCase();
-
-
-        if (
-            prediction ===
-            "CONFIRMED_ATTACK"
-        ) {
-
-            return "prediction-critical";
-
-        }
-
-
-        if (
-            prediction ===
-            "SUSPICIOUS"
-        ) {
-
-            return "prediction-suspicious";
-
-        }
-
-
-        if (
-            prediction ===
-            "BENIGN"
-        ) {
-
-            return "prediction-benign";
-
-        }
-
-
-        return "";
-
-    }
-
-
-    function getActionClass(action) {
-
-        action =
-            String(action)
-                .toUpperCase();
-
-
-        if (
-            action ===
-            "ALERT"
-        ) {
-
-            return "action-alert";
-
-        }
-
-
-        if (
-            action ===
-            "MONITOR"
-        ) {
-
-            return "action-monitor";
-
-        }
-
-
-        if (
-            action ===
-            "ALLOW"
-        ) {
-
-            return "action-allow";
-
-        }
-
-
-        return "";
-
-    }
-
-
-    function getAgentClass(decision) {
-
-        decision =
-            String(decision)
-                .toUpperCase();
-
-
-        if (
-            decision ===
-            "CONFIRMED_ATTACK"
-        ) {
-
-            return "agent-critical";
-
-        }
-
-
-        if (
-            decision ===
-            "SUSPICIOUS"
-        ) {
-
-            return "agent-suspicious";
-
-        }
-
-
-        if (
-            decision ===
-            "NORMAL"
-        ) {
-
-            return "agent-normal";
-
-        }
-
-
-        return "";
-
-    }
-
-
-    /* =====================================================
-       LIVE DATA FETCHING
-    ====================================================== */
-
-    async function loadLiveStats() {
-        try {
-            const response = await fetch("/api/live-stats");
-            if (response.ok) {
-                const data = await response.json();
-                if (data.stats && data.stats.total_flows !== undefined) {
-                    document.getElementById("liveTotalFlows").textContent = formatNumber(data.stats.total_flows);
-                    document.getElementById("liveBenign").textContent = formatNumber(data.stats.total_benign);
-                    document.getElementById("liveSuspicious").textContent = formatNumber(data.stats.total_ml_suspicious);
-                    document.getElementById("liveAttacks").textContent = formatNumber(data.stats.total_confirmed_attacks);
-                }
-            }
-        } catch (error) {
-            console.error("Error loading live stats:", error);
-        }
-    }
-
-    async function loadLiveTraffic() {
-        try {
-            const response = await fetch("/api/traffic");
-            if (response.ok) {
-                const data = await response.json();
-                const tbody = document.getElementById("liveTrafficBody");
-                if (data.traffic && data.traffic.length > 0) {
-                    let html = "";
-                    data.traffic.forEach(flow => {
-                        const rowClass = flow.ml_prediction === "ATTACK" ? (flow.agent_decision === "CONFIRMED_ATTACK" ? "live-attack-row" : "live-suspicious-row") : "live-benign-row";
-                        html += `<tr class="${rowClass}">
-                            <td>${flow.timestamp}</td>
-                            <td>${flow.source_ip}:${flow.source_port}</td>
-                            <td>${flow.destination_ip}:${flow.destination_port}</td>
-                            <td>${flow.protocol}</td>
-                            <td><span class="badge ${flow.ml_prediction === 'ATTACK' ? 'alert' : 'monitor'}">${flow.ml_prediction} (${(flow.attack_probability * 100).toFixed(2)}%)</span></td>
-                            <td><span class="badge ${flow.agent_decision === 'CONFIRMED_ATTACK' ? 'alert' : (flow.agent_decision === 'SUSPICIOUS' ? 'medium' : 'monitor')}">${formatDecision(flow.agent_decision)}</span></td>
-                        </tr>`;
-                    });
-                    tbody.innerHTML = html;
-                } else {
-                    tbody.innerHTML = `<tr><td colspan="6" class="empty-message">No live traffic captured yet.</td></tr>`;
-                }
-            }
-        } catch (error) {
-            console.error("Error loading live traffic:", error);
-        }
-    }
-
-    /* =====================================================
-       INITIAL LOAD
-    ====================================================== */
-
-    loadIncidents();
-    loadLiveStats();
-    loadLiveTraffic();
-
-
-    /*
-     * Refresh data periodically.
-     */
-
-    setInterval(() => {
-        loadIncidents();
-        loadLiveStats();
-        loadLiveTraffic();
-    }, 3000);
-
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = n => (n === null || n === undefined || isNaN(+n)) ? "—" : Number(n).toLocaleString("en-IN");
+const pct = (part, total) => total > 0 ? (100 * part / total).toFixed(1) + "%" : "—";
+const probPct = p => (p === null || p === undefined || isNaN(+p)) ? "—" : (100 * +p).toFixed(2) + "%";
+
+let incidents = [];
+let trafficRows = [];
+
+/* ---------- identity / mode ---------- */
+(function initIdentity() {
+  const email = document.body.dataset.adminEmail || "admin";
+  $("userEmail").textContent = email;
+  $("settingUser").textContent = email;
+  const name = email.split("@")[0].replace(/[._-]+/g, " ").trim();
+  $("welcomeName").textContent = name ? name.replace(/\b\w/g, c => c.toUpperCase()) : "Admin";
+  $("avatarInitial").textContent = (name || "A").charAt(0).toUpperCase();
+})();
+
+async function loadHealth() {
+  try {
+    const d = await (await fetch("/health")).json();
+    const demo = d.mode === "demo";
+    $("demoBanner").hidden = !demo;
+    $("modePill").textContent = demo ? "Demo data" : "Live model";
+    $("modePill").classList.toggle("demo", demo);
+    $("sideMode").textContent = demo ? "Demo mode · simulated data" : "Real mode · model deployed";
+    $("settingMode").textContent = demo ? "Demo (simulated data)" : "Real (trained model)";
+    $("settingModel").textContent = d.model_loaded ? "Yes" : "No — runs locally";
+  } catch (e) { /* health is best-effort */ }
+}
+
+/* ---------- classification helpers (derived from API rows) ---------- */
+function rowClass(row) {
+  const decision = String(row.agent_decision || row.prediction || "").toUpperCase();
+  const ml = String(row.ml_prediction || "").toUpperCase();
+  if (decision.includes("CONFIRMED")) return "incident";
+  if (decision.includes("SUSPICIOUS") || ml === "ATTACK") return "suspicious";
+  return "normal";
+}
+function rowAction(row) {
+  const a = String(row.agent_action || row.action || "").toUpperCase();
+  if (a) return a;
+  const c = rowClass(row);
+  return c === "incident" ? "ALERT" : (c === "suspicious" ? "MONITOR" : "ALLOW");
+}
+function resultLabel(row) {
+  const c = rowClass(row);
+  if (c === "incident") return ["ATTACK", "red"];
+  if (c === "suspicious") return ["SUSPICIOUS", "amber"];
+  return ["BENIGN", "green"];
+}
+
+/* ---------- sparklines: cumulative counts over traffic rows ---------- */
+function sparkline(el, values, color) {
+  if (!values || values.length < 2) { el.innerHTML = ""; return; }
+  const max = Math.max(...values, 1), min = Math.min(...values, 0);
+  const pts = values.map((v, i) =>
+    (i / (values.length - 1) * 118 + 1).toFixed(1) + "," +
+    (30 - (v - min) / Math.max(max - min, 1) * 26).toFixed(1)).join(" ");
+  el.innerHTML = '<polyline points="' + pts + '" fill="none" stroke="' + color +
+    '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+}
+function cumulative(rows, predicate) {
+  let n = 0; return rows.map(r => (n += predicate(r) ? 1 : 0));
+}
+function drawSparklines() {
+  const rows = [...trafficRows].reverse(); // oldest -> newest
+  sparkline($("sparkTotal"), rows.map((_, i) => i + 1), "#38bdf8");
+  sparkline($("sparkBenign"), cumulative(rows, r => rowClass(r) === "normal"), "#22c55e");
+  sparkline($("sparkMl"), cumulative(rows, r => String(r.ml_prediction || "").toUpperCase() === "ATTACK"), "#f43f5e");
+  sparkline($("sparkAgent"), cumulative(rows, r => rowClass(r) !== "normal"), "#f59e0b");
+  sparkline($("sparkIncidents"), cumulative(rows, r => rowClass(r) === "incident"), "#a855f7");
+}
+
+/* ---------- traffic overview chart: bucketed counts from rows ---------- */
+function drawChart() {
+  const svg = $("trafficChart");
+  const rows = [...trafficRows].reverse();
+  if (!rows.length) {
+    svg.innerHTML = '<text x="320" y="130" class="chart-empty">No traffic rows yet</text>';
+    $("chartFoot").textContent = "No traffic rows returned by the API yet.";
+    return;
+  }
+  const bins = Math.min(12, rows.length);
+  const series = { normal: [], suspicious: [], incident: [] };
+  for (let b = 0; b < bins; b++) {
+    const slice = rows.slice(Math.floor(b * rows.length / bins), Math.floor((b + 1) * rows.length / bins));
+    series.normal.push(slice.filter(r => rowClass(r) === "normal").length);
+    series.suspicious.push(slice.filter(r => rowClass(r) === "suspicious").length);
+    series.incident.push(slice.filter(r => rowClass(r) === "incident").length);
+  }
+  const W = 640, H = 260, L = 36, R = 12, T = 14, B = 30;
+  const max = Math.max(1, ...series.normal, ...series.suspicious, ...series.incident);
+  const x = i => L + (bins === 1 ? (W - L - R) / 2 : i / (bins - 1) * (W - L - R));
+  const y = v => T + (1 - v / max) * (H - T - B);
+  let out = "";
+  for (let g = 0; g <= 4; g++) {
+    const v = max * g / 4, yy = y(v);
+    out += '<line x1="' + L + '" y1="' + yy + '" x2="' + (W - R) + '" y2="' + yy + '" class="grid-line"/>' +
+           '<text x="' + (L - 6) + '" y="' + (yy + 4) + '" class="axis-label" text-anchor="end">' + Math.round(v) + "</text>";
+  }
+  const draw = (vals, color, fill) => {
+    const pts = vals.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+    let s = "";
+    if (fill) s += '<polygon points="' + L + "," + y(0) + " " + pts + " " + x(bins - 1) + "," + y(0) +
+                   '" fill="' + color + '" opacity="0.13"/>';
+    s += '<polyline points="' + pts + '" fill="none" stroke="' + color +
+         '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
+    s += vals.map((v, i) => '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3" fill="' + color + '"/>').join("");
+    return s;
+  };
+  out += draw(series.normal, "#22c55e", true);
+  out += draw(series.suspicious, "#f59e0b", true);
+  out += draw(series.incident, "#f43f5e", false);
+  const first = rows[0].timestamp || "", last = rows[rows.length - 1].timestamp || "";
+  out += '<text x="' + L + '" y="' + (H - 8) + '" class="axis-label">' + esc(String(first).slice(11, 19) || first) + "</text>";
+  out += '<text x="' + (W - R) + '" y="' + (H - 8) + '" class="axis-label" text-anchor="end">' +
+         esc(String(last).slice(11, 19) || last) + "</text>";
+  svg.innerHTML = out;
+  $("chartNote").textContent = "latest " + rows.length + " traffic rows";
+  $("chartFoot").textContent = "Counts per time bucket, derived from the " + rows.length +
+    " latest traffic rows returned by /api/traffic.";
+}
+
+/* ---------- protocol donut ---------- */
+function drawDonut() {
+  const counts = {};
+  trafficRows.forEach(r => {
+    const p = String(r.protocol || "OTHER").toUpperCase();
+    counts[p] = (counts[p] || 0) + 1;
+  });
+  const total = trafficRows.length;
+  const colors = { TCP: "#38bdf8", UDP: "#a855f7", ICMP: "#22c55e" };
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const C = 2 * Math.PI * 70;
+  let offset = 0, out = '<circle cx="90" cy="90" r="70" fill="none" stroke="#1e293b" stroke-width="22"/>';
+  entries.forEach(([proto, n], i) => {
+    const frac = total ? n / total : 0;
+    const color = colors[proto] || ["#f59e0b", "#f43f5e", "#14b8a6"][i % 3];
+    out += '<circle cx="90" cy="90" r="70" fill="none" stroke="' + color + '" stroke-width="22" ' +
+      'stroke-dasharray="' + (frac * C).toFixed(1) + " " + C.toFixed(1) + '" ' +
+      'stroke-dashoffset="' + (-offset * C).toFixed(1) + '" transform="rotate(-90 90 90)"/>';
+    offset += frac;
+  });
+  $("donut").innerHTML = out;
+  const top = entries[0];
+  $("donutCenter").textContent = top ? top[0] + " " + top[1] : "—";
+  $("donutCenterSub").textContent = top ? "(" + pct(top[1], total) + ") of " + total + " flows" : "flows";
+  $("donutLegend").innerHTML = entries.map(([proto, n], i) =>
+    '<li><i class="dot" style="background:' + (colors[proto] || ["#f59e0b", "#f43f5e", "#14b8a6"][i % 3]) +
+    '"></i>' + esc(proto) + "<span>" + pct(n, total) + " · " + n + "</span></li>").join("") ||
+    '<li class="empty">No traffic rows yet</li>';
+}
+
+/* ---------- model results (derived, honest) ---------- */
+function drawModelResults() {
+  const probs = trafficRows.map(r => +r.attack_probability).filter(p => !isNaN(p));
+  if (!probs.length) {
+    $("xgbValue").textContent = "—";
+    $("xgbVerdict").textContent = "no rows yet";
+    return;
+  }
+  const avg = probs.reduce((a, b) => a + b, 0) / probs.length;
+  const attacks = trafficRows.filter(r => String(r.ml_prediction || "").toUpperCase() === "ATTACK").length;
+  $("xgbValue").textContent = probPct(avg);
+  $("xgbVerdict").textContent = avg >= 0.5 ? "ATTACK-LEANING" : "BENIGN-LEANING";
+  $("xgbVerdict").className = avg >= 0.5 ? "verdict-red" : "verdict-green";
+  $("xgbFoot").textContent = "Average attack probability across " + probs.length +
+    " latest rows · " + attacks + " of " + trafficRows.length + " rows flagged ATTACK by ML.";
+}
+
+/* ---------- stats + summary cards ---------- */
+async function loadStats() {
+  try {
+    const d = await (await fetch("/api/live-stats")).json();
+    const s = d.stats || {};
+    $("statTotal").textContent = fmt(s.total_flows);
+    $("statBenign").textContent = fmt(s.total_benign);
+    $("statMlSuspicious").textContent = fmt(s.total_ml_suspicious);
+    $("statTotalSub").textContent = d.demo ? "live session · demo data" : "live session";
+    $("statBenignSub").textContent = pct(s.total_benign, s.total_flows) + " of total flows";
+    $("statMlSub").textContent = pct(s.total_ml_suspicious, s.total_flows) + " of total flows" +
+      (s.total_confirmed_attacks !== undefined ? " · " + fmt(s.total_confirmed_attacks) + " confirmed" : "");
+  } catch (e) { /* keep last values */ }
+}
+
+async function loadSummary() {
+  try {
+    const d = await (await fetch("/api/incident-summary")).json();
+    $("statIncidents").textContent = fmt(d.total_incidents);
+    $("statIncidentsSub").textContent = fmt(d.critical_threats) + " critical · " +
+      fmt(d.high_threats) + " high threats";
+    $("incidentSummaryNote").textContent = fmt(d.total_incidents) + " total · " +
+      fmt(d.suspicious_incidents) + " suspicious";
+  } catch (e) { /* keep last values */ }
+}
+
+/* ---------- incidents ---------- */
+function severityPill(sev) {
+  const s = String(sev || "—").toUpperCase();
+  const cls = s === "CRITICAL" ? "red" : s === "HIGH" ? "amber" : s === "MEDIUM" ? "violet" : "green";
+  return '<span class="pill ' + cls + '">' + esc(s) + "</span>";
+}
+
+async function loadIncidents() {
+  try {
+    const d = await (await fetch("/api/incidents")).json();
+    incidents = d.incidents || [];
+  } catch (e) { incidents = []; }
+
+  const agentSuspicious = incidents.filter(i =>
+    !String(i.agent_decision || "").toUpperCase().includes("NORMAL")).length;
+  $("statAgentSuspicious").textContent = fmt(agentSuspicious);
+  $("statAgentSub").textContent = "of " + fmt(incidents.length) + " incidents in history";
+
+  const body = $("incidentTableBody");
+  if (!incidents.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty">No incidents recorded yet.</td></tr>';
+  } else {
+    body.innerHTML = incidents.slice(0, 8).map((inc, i) =>
+      '<tr class="clickable" data-incident="' + i + '">' +
+      "<td>" + esc(String(inc.timestamp || "—").slice(11, 19) || inc.timestamp || "—") + "</td>" +
+      "<td>" + severityPill(inc.severity) + "</td>" +
+      "<td>" + esc(inc.source_ip || "—") + "</td>" +
+      "<td>" + esc(inc.destination_ip || "—") + "</td>" +
+      '<td><span class="pill amber">' + esc(rowAction(inc)) + "</span></td></tr>").join("");
+    body.querySelectorAll("[data-incident]").forEach(tr =>
+      tr.addEventListener("click", () => selectIncident(+tr.dataset.incident)));
+  }
+
+  const latest = incidents[0];
+  if (latest) {
+    const decision = String(latest.agent_decision || latest.prediction || "—").replace(/_/g, " ");
+    const critical = String(latest.severity || "").toUpperCase() === "CRITICAL";
+    const confirmed = decision.toUpperCase().includes("CONFIRMED");
+    $("heroState").textContent = critical ? "CRITICAL THREAT" : confirmed ? "THREAT DETECTED" : "UNDER MONITORING";
+    $("heroState").className = critical || confirmed ? "state-red" : "state-amber";
+    $("heroStateText").textContent = "Security Agent: " + decision + " · " + (latest.source_ip || "—") +
+      " → " + (latest.destination_ip || "—");
+    $("mlProbability").textContent = probPct(latest.attack_probability);
+    $("mlProgress").style.width = Math.min(100, Math.max(0, (+latest.attack_probability || 0) * 100)) + "%";
+    $("threatEngineDecision").textContent = String(latest.prediction || "—").replace(/_/g, " ");
+    $("threatEngineAction").textContent = String(latest.action || "—").toUpperCase();
+    $("agentDecision").textContent = decision;
+    $("agentAction").textContent = String(latest.agent_action || "—").toUpperCase();
+    $("agentReason").textContent = latest.agent_reason || "No reasoning available.";
+    $("threatStatus").textContent = decision.toUpperCase();
+    $("threatStatus").className = confirmed ? "state-red" : "state-amber";
+    $("threatAction").textContent = String(latest.agent_action || latest.action || "MONITOR").toUpperCase();
+    $("threatReason").textContent = latest.agent_reason || "";
+    const checks = [];
+    if (+latest.attack_probability >= 0.9) checks.push("High ML attack probability (" + probPct(latest.attack_probability) + ")");
+    if (+latest.suspicious_flows_30s > 1) checks.push(fmt(latest.suspicious_flows_30s) + " suspicious flows in 30s");
+    if (+latest.unique_destinations_30s > 1) checks.push(fmt(latest.unique_destinations_30s) + " destinations targeted");
+    if (+latest.packets_30s > 0) checks.push(fmt(latest.packets_30s) + " packets in 30s");
+    $("threatChecks").innerHTML = checks.map(c => "<li>✓ " + esc(c) + "</li>").join("") ||
+      "<li>No extra context signals on the latest incident.</li>";
+  }
+}
+
+function selectIncident(i) {
+  const inc = incidents[i];
+  if (!inc) return;
+  $("selectedPanel").hidden = false;
+  const badge = $("selectedSeverityBadge");
+  badge.textContent = String(inc.severity || "—").toUpperCase();
+  badge.className = "pill " + (badge.textContent === "CRITICAL" ? "red" :
+    badge.textContent === "HIGH" ? "amber" : badge.textContent === "MEDIUM" ? "violet" : "green");
+  $("selectedSource").textContent = inc.source_ip || "—";
+  $("selectedDestination").textContent = inc.destination_ip || "—";
+  $("selectedProtocol").textContent = String(inc.protocol || "—").toUpperCase();
+  $("selectedPackets").textContent = fmt(inc.packets_30s ?? inc.packet_count);
+  $("selectedBytes").textContent = fmt(inc.bytes_30s ?? inc.byte_count);
+  $("selectedFlows").textContent = fmt(inc.suspicious_flows_30s);
+  $("selectedDestinations").textContent = fmt(inc.unique_destinations_30s);
+  $("selectedAverageProbability").textContent =
+    probPct(inc.average_attack_probability_30s ?? inc.attack_probability);
+  $("selectedAgentDecision").textContent = String(inc.agent_decision || "—").replace(/_/g, " ");
+  $("selectedAgentAction").textContent = String(inc.agent_action || "—").toUpperCase();
+  $("selectedAgentReason").textContent = inc.agent_reason || "—";
+  $("selectedPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+/* ---------- live traffic ---------- */
+async function loadTraffic() {
+  try {
+    const d = await (await fetch("/api/traffic")).json();
+    trafficRows = d.traffic || [];
+  } catch (e) { trafficRows = []; }
+  $("liveTrafficNote").textContent = "latest " + trafficRows.length + " flows";
+  const body = $("liveTrafficBody");
+  if (!trafficRows.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty">No live traffic rows yet. Start the realtime monitor locally, or use demo mode.</td></tr>';
+  } else {
+    body.innerHTML = trafficRows.slice(0, 50).map(row => {
+      const [label, cls] = resultLabel(row);
+      const action = rowAction(row);
+      const actionCls = action === "ALERT" ? "red" : action === "MONITOR" ? "amber" : "green";
+      return "<tr><td>" + esc(row.source_ip || "—") + "</td><td>" + esc(row.destination_ip || "—") +
+        '</td><td><span class="pill blue">' + esc(String(row.protocol || "—").toUpperCase()) + "</span></td>" +
+        '<td><span class="pill ' + cls + '">' + label +
+        (row.attack_probability !== undefined ? " " + probPct(row.attack_probability) : "") + "</span></td>" +
+        '<td><span class="pill ' + actionCls + '">' + esc(action) + "</span></td></tr>";
+    }).join("");
+  }
+  drawSparklines(); drawChart(); drawDonut(); drawModelResults();
+}
+
+/* ---------- CSV analysis ---------- */
+const csvInput = $("csvFile"), dropzone = $("dropzone");
+csvInput.addEventListener("change", () => {
+  $("csvName").textContent = csvInput.files[0] ? csvInput.files[0].name : "";
+});
+["dragover", "dragenter"].forEach(ev => dropzone.addEventListener(ev, e => {
+  e.preventDefault(); dropzone.classList.add("dragging");
+}));
+["dragleave", "drop"].forEach(ev => dropzone.addEventListener(ev, e => {
+  e.preventDefault(); dropzone.classList.remove("dragging");
+}));
+dropzone.addEventListener("drop", e => {
+  const file = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) { csvInput.files = e.dataTransfer.files; $("csvName").textContent = file.name; }
+});
+
+$("analyzeBtn").addEventListener("click", async () => {
+  const box = $("csvResult");
+  if (!csvInput.files[0]) { box.innerHTML = '<p class="csv-error">Choose a CSV file first.</p>'; return; }
+  box.innerHTML = "<p>Analyzing…</p>";
+  const form = new FormData();
+  form.append("file", csvInput.files[0]);
+  try {
+    const d = await (await fetch("/api/upload", { method: "POST", body: form })).json();
+    if (d.error) { box.innerHTML = '<p class="csv-error">' + esc(d.error) + "</p>"; return; }
+    box.innerHTML =
+      '<div class="csv-rows">' +
+      "<p><span>Rows analyzed</span><strong>" + fmt(d.total_traffic) + "</strong></p>" +
+      "<p><span>Predicted attacks</span><strong>" + fmt(d.attack_traffic) + "</strong></p>" +
+      "<p><span>Predicted benign</span><strong>" + fmt(d.benign_traffic) + "</strong></p>" +
+      "<p><span>Attack percentage</span><strong>" + esc(d.attack_percentage) + "%</strong></p>" +
+      '<p><span>Threat level</span><strong class="state-red">' + esc(d.threat_level || "—") + "</strong></p>" +
+      "</div>";
+  } catch (e) {
+    box.innerHTML = '<p class="csv-error">Upload failed. Please try again.</p>';
+  }
+});
+
+/* ---------- nav active state + refresh loop ---------- */
+document.querySelectorAll(".side-nav a").forEach(a =>
+  a.addEventListener("click", () => {
+    document.querySelectorAll(".side-nav a").forEach(x => x.classList.remove("active"));
+    a.classList.add("active");
+  }));
+
+async function refreshAll() {
+  await Promise.allSettled([loadHealth(), loadStats(), loadSummary(), loadIncidents(), loadTraffic()]);
+  $("lastUpdated").textContent = new Date().toLocaleString("en-IN", {
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"
+  });
+}
+$("refreshBtn").addEventListener("click", refreshAll);
+refreshAll();
+setInterval(() => { if (!document.hidden) refreshAll(); }, 10000);
 </script>
-
 </body>
 </html>
-
