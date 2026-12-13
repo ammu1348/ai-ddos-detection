@@ -4,7 +4,6 @@ from functools import wraps
 from werkzeug.security import check_password_hash, generate_password_hash
 import json
 import os
-import random
 import secrets
 from datetime import datetime, timedelta
 
@@ -27,6 +26,7 @@ if os.path.exists(_env_path):
             _k, _v = _line.split("=", 1)
             os.environ.setdefault(_k.strip(), _v.strip())
 
+from src.replay import ReplayEngine, load_replay_samples
 from src.security_agent import SecurityAgent
 
 
@@ -105,13 +105,17 @@ print("AEGIS AI OVERWATCH - FLASK DASHBOARD")
 print("=" * 70)
 print()
 
-# Demo mode: on Render free the large model/dataset are not in Git,
-# so the dashboard runs on clearly labelled simulated data instead
-# of crashing. Locally, with the model present, real mode is unchanged.
-DEMO_MODE = os.environ.get("DEMO_MODE", "").strip() == "1"
+# Replay mode: on Render free the large model/dataset are not in Git,
+# so instead of inventing random traffic the dashboard replays a fixed
+# set of labelled test samples (see src/replay.py). DEMO_MODE=1 is kept
+# as the switch name for compatibility; REPLAY_MODE=1 also works.
+# Locally, with the model present, real mode is unchanged.
+REPLAY_MODE = (os.environ.get("DEMO_MODE", "").strip() == "1"
+               or os.environ.get("REPLAY_MODE", "").strip() == "1")
+DEMO_MODE = REPLAY_MODE  # compatibility alias
 model = None
 EXPECTED_FEATURES = []
-if not DEMO_MODE and joblib is not None and os.path.exists(MODEL_PATH):
+if not REPLAY_MODE and joblib is not None and os.path.exists(MODEL_PATH):
     try:
         print("Loading XGBoost model...")
         model = joblib.load(MODEL_PATH)
@@ -119,11 +123,12 @@ if not DEMO_MODE and joblib is not None and os.path.exists(MODEL_PATH):
         print("XGBoost model loaded successfully.")
         print(f"Model expects {len(EXPECTED_FEATURES)} features.")
     except Exception as error:
-        print(f"Model load failed ({error}); switching to DEMO mode.")
+        print(f"Model load failed ({error}); switching to REPLAY mode.")
         model = None
 if model is None:
+    REPLAY_MODE = True
     DEMO_MODE = True
-    print("DEMO MODE: model/dataset not found - showing simulated demo data.")
+    print("REPLAY MODE: model not deployed - replaying labelled test samples.")
 print()
 
 
@@ -137,6 +142,20 @@ security_agent = SecurityAgent()
 
 print("Security Agent loaded successfully.")
 print()
+
+# Labelled replay engine (used whenever the model is not deployed).
+replay_engine = None
+if REPLAY_MODE:
+    _replay_rows, _replay_source = load_replay_samples(BASE_DIR)
+    replay_engine = ReplayEngine(
+        _replay_rows,
+        _replay_source,
+        interval_seconds=float(os.environ.get("REPLAY_INTERVAL_SECONDS", "3")),
+        window_size=int(os.environ.get("REPLAY_WINDOW", "120")),
+    )
+    print(f"Replay dataset: {len(_replay_rows)} labelled rows "
+          f"({_replay_source['source_label']}).")
+    print()
 
 
 # ============================================================
@@ -536,71 +555,101 @@ def analyze_incident_with_agent(incident):
 
 
 # ============================================================
-# DEMO DATA (simulated, only when model/logs are missing)
+# LABELLED REPLAY (only when the model is not deployed)
 # ============================================================
+# One snapshot feeds traffic, incidents, stats, summary and the
+# prediction counts, so every panel is derived from the same replay
+# window and the numbers always agree. Agent decisions come from the
+# real SecurityAgent; context counts (suspicious flows / destinations /
+# packets in the last 30 replay seconds) are counted from the window,
+# not hardcoded.
 
-_DEMO_SEED = 20261213
+def _replay_snapshot():
+    flows, meta = replay_engine.window()  # oldest first
+    interval = replay_engine.interval
+    context_span = max(1, int(30 / interval))  # rows covering ~30s
 
-def _demo_flows(count=24):
-    rng = random.Random(_DEMO_SEED)
-    now = datetime.now()
-    flows = []
-    for i in range(count):
-        attack = rng.random() < 0.45
-        prob = round(rng.uniform(0.72, 0.999), 4) if attack else round(rng.uniform(0.01, 0.35), 4)
-        decision = "CONFIRMED_ATTACK" if prob > 0.9 else ("SUSPICIOUS" if prob > 0.65 else "NORMAL")
-        flows.append({
-            "timestamp": (now - timedelta(seconds=i * 7)).strftime("%Y-%m-%d %H:%M:%S"),
-            "source_ip": f"10.1.1.{rng.randint(2, 250)}",
-            "source_port": rng.randint(1024, 65535),
-            "destination_ip": f"150.171.{rng.randint(1, 60)}.{rng.randint(2, 250)}",
-            "destination_port": rng.choice([80, 443, 53, 8080]),
-            "protocol": rng.choice(["TCP", "TCP", "UDP"]),
-            "ml_prediction": "ATTACK" if attack else "BENIGN",
-            "attack_probability": prob,
-            "agent_decision": decision,
-            "demo": True,
-        })
-    return flows
+    for i, flow in enumerate(flows):
+        recent = flows[max(0, i - context_span + 1):i + 1]
+        same_source = [f for f in recent
+                       if f["source_ip"] == flow["source_ip"]]
+        suspicious = [f for f in same_source
+                      if f["attack_probability"] >= 0.70]
+        flow["suspicious_flows_30s"] = len(suspicious)
+        flow["unique_destinations_30s"] = len(
+            {f["destination_ip"] for f in same_source})
+        flow["packets_30s"] = sum(f["packet_count"] for f in same_source)
+        flow["bytes_30s"] = sum(f["byte_count"] for f in same_source)
+        flow["average_attack_probability_30s"] = round(
+            sum(f["attack_probability"] for f in same_source)
+            / len(same_source), 4) if same_source else flow["attack_probability"]
 
-def _demo_incidents():
+        agent = security_agent.evaluate(
+            flow,
+            {"prediction": flow["ml_prediction"],
+             "suspicious_flows_30s": flow["suspicious_flows_30s"],
+             "unique_destinations_30s": flow["unique_destinations_30s"]},
+        )
+        flow["agent_decision"] = agent["agent_decision"]
+        flow["agent_action"] = agent["recommended_action"]
+        flow["agent_reason"] = agent["reason"]
+    # The agent keeps a decision history; cap it so replay polling
+    # cannot grow memory without bound.
+    if len(security_agent.decisions) > 500:
+        security_agent.decisions = security_agent.decisions[-500:]
+
     incidents = []
-    for flow in _demo_flows(30):
+    for flow in flows:
         if flow["agent_decision"] == "NORMAL":
             continue
         prob = flow["attack_probability"]
+        if flow["agent_decision"] == "CONFIRMED_ATTACK":
+            severity = "CRITICAL" if prob >= 0.95 else "HIGH"
+        else:
+            severity = "HIGH" if prob >= 0.85 else "MEDIUM"
         incidents.append({
             **flow,
             "prediction": flow["agent_decision"],
-            "severity": "CRITICAL" if prob > 0.9 else "HIGH",
-            "action": "ALERT",
-            "packet_count": random.Random(flow["source_port"]).randint(80, 400),
-            "byte_count": random.Random(flow["destination_port"]).randint(40000, 300000),
-            "suspicious_flows_30s": 31,
-            "unique_destinations_30s": 8,
-            "packets_30s": 170,
-            "bytes_30s": 125625,
-            "average_attack_probability_30s": prob,
+            "severity": severity,
+            "action": flow["agent_action"],
         })
-    return incidents
 
-def _demo_stats():
-    flows = _demo_flows(120)
-    attacks = sum(1 for f in flows if f["agent_decision"] == "CONFIRMED_ATTACK")
-    suspicious = sum(1 for f in flows if f["ml_prediction"] == "ATTACK")
-    return {
-        "total_flows": 9386,
-        "total_benign": 6901,
-        "total_ml_suspicious": 4792,
-        "total_confirmed_attacks": 641,
+    stats = {
+        "total_flows": len(flows),
+        "total_benign": sum(1 for f in flows
+                            if f["agent_decision"] == "NORMAL"),
+        "total_ml_suspicious": sum(1 for f in flows
+                                   if f["ml_prediction"] == "ATTACK"),
+        "total_confirmed_attacks": sum(
+            1 for f in flows if f["agent_decision"] == "CONFIRMED_ATTACK"),
+        "label_benign": sum(1 for f in flows if f["label"] == "BENIGN"),
+        "label_attack": sum(1 for f in flows if f["label"] == "ATTACK"),
         "demo": True,
+        "replay": True,
     }
+    return {
+        "flows": list(reversed(flows)),          # newest first
+        "incidents": list(reversed(incidents)),  # newest first
+        "stats": stats,
+        "meta": meta,
+    }
+
 
 @app.route("/health")
 def health():
-    return jsonify({"status": "ok", "service": "aegis-ai-overwatch",
-                    "mode": "demo" if DEMO_MODE else "real",
-                    "model_loaded": model is not None})
+    payload = {"status": "ok", "service": "aegis-ai-overwatch",
+               "mode": "replay" if REPLAY_MODE else "real",
+               "demo": REPLAY_MODE, "replay": REPLAY_MODE,
+               "model_loaded": model is not None}
+    if REPLAY_MODE and replay_engine is not None:
+        payload.update({
+            "replay_source": replay_engine.source_info["source"],
+            "replay_source_label": replay_engine.source_info["source_label"],
+            "bundled_synthetic": replay_engine.source_info["bundled_synthetic"],
+            "dataset_rows": len(replay_engine.rows),
+        })
+    return jsonify(payload)
+
 
 # ============================================================
 # HOME
@@ -613,7 +662,12 @@ def home():
     return render_template(
         "index.html",
         admin_email=session.get("admin_email", ""),
-        demo_mode=DEMO_MODE
+        demo_mode=REPLAY_MODE,
+        replay_mode=REPLAY_MODE,
+        replay_source_label=(replay_engine.source_info["source_label"]
+                             if replay_engine else ""),
+        replay_dataset_rows=(len(replay_engine.rows)
+                             if replay_engine else 0)
     )
 
 
@@ -627,9 +681,15 @@ def incidents():
 
     try:
 
+        if REPLAY_MODE:
+            snapshot = _replay_snapshot()
+            return jsonify({
+                **snapshot["meta"],
+                "incidents": snapshot["incidents"],
+                "total_incidents": len(snapshot["incidents"]),
+            })
+
         incident_data = load_incidents()
-        if not incident_data and DEMO_MODE:
-            incident_data = _demo_incidents()
 
         # ----------------------------------------------------
         # Newest incidents first
@@ -699,9 +759,13 @@ def incident_summary():
 
     try:
 
-        incident_data = load_incidents()
-        if not incident_data and DEMO_MODE:
-            incident_data = _demo_incidents()
+        if REPLAY_MODE:
+            snapshot = _replay_snapshot()
+            incident_data = snapshot["incidents"]
+            meta = snapshot["meta"]
+        else:
+            incident_data = load_incidents()
+            meta = {}
 
         total_incidents = len(
             incident_data
@@ -742,6 +806,7 @@ def incident_summary():
                 critical_count += 1
 
         return jsonify({
+            **meta,
 
             "total_incidents":
                 total_incidents,
@@ -775,11 +840,12 @@ def incident_summary():
 @login_required
 def live_traffic():
     try:
+        if REPLAY_MODE:
+            snapshot = _replay_snapshot()
+            return jsonify({**snapshot["meta"],
+                            "traffic": snapshot["flows"][:24]})
         traffic_log = TRAFFIC_LOG
         if not os.path.exists(traffic_log):
-            if DEMO_MODE:
-                return jsonify({"traffic": _demo_flows(), "demo": True,
-                                "note": "Simulated demo traffic - model not deployed."})
             return jsonify({"traffic": []})
         
         with open(traffic_log, "r", encoding="utf-8") as file:
@@ -793,11 +859,12 @@ def live_traffic():
 @login_required
 def live_stats():
     try:
+        if REPLAY_MODE:
+            snapshot = _replay_snapshot()
+            return jsonify({**snapshot["meta"],
+                            "stats": snapshot["stats"]})
         stats_log = STATS_LOG
         if not os.path.exists(stats_log):
-            if DEMO_MODE:
-                return jsonify({"stats": _demo_stats(), "demo": True,
-                                "note": "Simulated demo stats - model not deployed."})
             return jsonify({"stats": {}})
             
         with open(stats_log, "r", encoding="utf-8") as file:
@@ -815,12 +882,24 @@ def live_stats():
 @app.route("/api/prediction")
 @login_required
 def prediction():
-    if DEMO_MODE or model is None or pd is None:
-        return jsonify({"demo": True,
-                        "message": "Demo mode: trained model is not deployed on this server, so live CSV prediction is unavailable here. Run locally with models/ present for real prediction.",
-                        "total_traffic": 9386, "benign_traffic": 6901,
-                        "attack_traffic": 2485, "attack_percentage": 26.47,
-                        "threat_level": "HIGH"})
+    if REPLAY_MODE or model is None or pd is None:
+        snapshot = _replay_snapshot()
+        stats = snapshot["stats"]
+        total = stats["total_flows"]
+        attack_percentage = round(
+            100 * stats["label_attack"] / total, 2) if total else 0
+        return jsonify({**snapshot["meta"],
+                        "message": "Replay mode: counts below are the true labels "
+                                   "of the labelled samples in the current replay "
+                                   "window. The trained model is not deployed on "
+                                   "this server; run locally with models/ present "
+                                   "for real prediction.",
+                        "total_traffic": total,
+                        "benign_traffic": stats["label_benign"],
+                        "attack_traffic": stats["label_attack"],
+                        "ml_attack_traffic": stats["total_ml_suspicious"],
+                        "attack_percentage": attack_percentage,
+                        "threat_level": calculate_threat(attack_percentage)})
     try:
 
         data = pd.read_csv(
@@ -910,9 +989,9 @@ def prediction():
 )
 @login_required
 def upload():
-    if DEMO_MODE or model is None or pd is None:
-        return jsonify({"demo": True,
-                        "error": "Demo mode: CSV analysis needs the trained model, which is not deployed on this server (it is large and kept out of Git). The dashboard above shows simulated demo data. Run the project locally with models/ present to analyse a CSV for real."}), 200
+    if REPLAY_MODE or model is None or pd is None:
+        return jsonify({"demo": True, "replay": True, "mode": "replay",
+                        "error": "Replay mode: CSV analysis needs the trained model, which is not deployed on this server (it is large and kept out of Git). The dashboard above replays labelled test samples. Run the project locally with models/ present to analyse a CSV for real."}), 200
 
     if "file" not in request.files:
 

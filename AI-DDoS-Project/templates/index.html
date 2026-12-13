@@ -6,10 +6,11 @@
 <title>Aegis AI Overwatch — Network Security Command Center</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body data-admin-email="{{ admin_email }}" data-demo-mode="{{ '1' if demo_mode else '0' }}">
+<body data-admin-email="{{ admin_email }}" data-demo-mode="{{ '1' if demo_mode else '0' }}" data-replay-mode="{{ '1' if replay_mode else '0' }}">
 
 <div id="demoBanner" class="demo-banner" hidden>
-  DEMO MODE — simulated traffic data. The trained model runs locally; this live deployment shows demo data only.
+  REPLAY MODE — replay of labelled test samples ({{ replay_dataset_rows }} rows:
+  {{ replay_source_label }}). This is not live capture; the trained model runs locally.
 </div>
 
 <div class="shell">
@@ -303,8 +304,9 @@
       </div>
       <p class="panel-foot">Admin email, password and secret key are set with environment variables
         (<code>ADMIN_EMAIL</code>, <code>ADMIN_PASSWORD</code>, <code>SECRET_KEY</code>) — never in code.
-        In demo mode the dashboard shows clearly labelled simulated data; run locally with
-        <code>models/</code> present for real detection.</p>
+        In replay mode the dashboard cycles through labelled test samples
+        (bundled synthetic set, or <code>data/replay_samples.csv</code> if present);
+        run locally with <code>models/</code> present for real detection.</p>
     </section>
 
     <footer class="footer">
@@ -338,12 +340,12 @@ let trafficRows = [];
 async function loadHealth() {
   try {
     const d = await (await fetch("/health")).json();
-    const demo = d.mode === "demo";
+    const demo = d.mode === "replay" || d.mode === "demo";
     $("demoBanner").hidden = !demo;
-    $("modePill").textContent = demo ? "Demo data" : "Live model";
+    $("modePill").textContent = demo ? "Replay data" : "Live model";
     $("modePill").classList.toggle("demo", demo);
-    $("sideMode").textContent = demo ? "Demo mode · simulated data" : "Real mode · model deployed";
-    $("settingMode").textContent = demo ? "Demo (simulated data)" : "Real (trained model)";
+    $("sideMode").textContent = demo ? "Replay mode · labelled test samples" : "Real mode · model deployed";
+    $("settingMode").textContent = demo ? "Replay (labelled test samples)" : "Real (trained model)";
     $("settingModel").textContent = d.model_loaded ? "Yes" : "No — runs locally";
   } catch (e) { /* health is best-effort */ }
 }
@@ -496,7 +498,7 @@ async function loadStats() {
     $("statTotal").textContent = fmt(s.total_flows);
     $("statBenign").textContent = fmt(s.total_benign);
     $("statMlSuspicious").textContent = fmt(s.total_ml_suspicious);
-    $("statTotalSub").textContent = d.demo ? "live session · demo data" : "live session";
+    $("statTotalSub").textContent = d.replay ? "replay window · labelled samples" : "live session";
     $("statBenignSub").textContent = pct(s.total_benign, s.total_flows) + " of total flows";
     $("statMlSub").textContent = pct(s.total_ml_suspicious, s.total_flows) + " of total flows" +
       (s.total_confirmed_attacks !== undefined ? " · " + fmt(s.total_confirmed_attacks) + " confirmed" : "");
@@ -609,7 +611,7 @@ async function loadTraffic() {
   $("liveTrafficNote").textContent = "latest " + trafficRows.length + " flows";
   const body = $("liveTrafficBody");
   if (!trafficRows.length) {
-    body.innerHTML = '<tr><td colspan="5" class="empty">No live traffic rows yet. Start the realtime monitor locally, or use demo mode.</td></tr>';
+    body.innerHTML = '<tr><td colspan="5" class="empty">No traffic rows yet. Start the realtime monitor locally, or enable replay mode.</td></tr>';
   } else {
     body.innerHTML = trafficRows.slice(0, 50).map(row => {
       const [label, cls] = resultLabel(row);

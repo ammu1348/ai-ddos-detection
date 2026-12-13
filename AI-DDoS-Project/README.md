@@ -30,10 +30,30 @@ button in the dashboard header to sign out.
 ## Deploy on Render (free) — live link
 
 The trained model (`models/`) and dataset are large and kept out of
-Git, so the deployed site runs in **demo mode**: login and dashboard
-work fully, traffic/incidents are simulated and clearly labelled
-"DEMO MODE", and CSV analysis explains that the model is not
-deployed. Locally, with `models/` present, real mode is unchanged.
+Git, so the deployed site runs in **replay mode**: login and dashboard
+work fully, and instead of random traffic the dashboard cycles through
+a fixed set of **labelled test samples**, one row every 3 seconds,
+with a "REPLAY MODE" banner. Traffic, incidents, stats and counts are
+all derived from the same replay window, so the panels agree. CSV
+analysis explains that the model is not deployed. Locally, with
+`models/` present, real mode is unchanged.
+
+Honesty about the bundled samples: `data/replay_samples.json`
+(120 rows: 66 benign, 54 attack — SYN Flood, UDP Flood, HTTP Flood,
+Slowloris) is a **synthetic** labelled set built from documented
+feature ranges. It is not captured traffic and not rows from the
+training dataset, and its stored `attack_probability` values are
+illustrative sample scores, not live model inference.
+
+To replay real test rows instead, drop a CSV at
+`data/replay_samples.csv` — it is picked up automatically. Columns:
+`label, attack_type, source_ip, source_port, destination_ip,
+destination_port, protocol, packet_count, byte_count, duration_s,
+attack_probability` (CICFlowMeter-style names like `Source IP`,
+`Total Fwd Packets`, `Flow Duration` also work; see
+`data/replay_samples.example.csv` and `src/replay.py`). Ideally the
+probability column is scored by the trained model; without it, a
+label-derived placeholder is used and flagged as such.
 
 Manual setup (recommended):
 1. Push this repo to GitHub.
@@ -48,7 +68,8 @@ Manual setup (recommended):
    - `ADMIN_EMAIL` — your admin email
    - `ADMIN_PASSWORD` — your admin password (never commit it)
    - `SECRET_KEY` — any long random string
-   - `DEMO_MODE` — `1`
+   - `DEMO_MODE` — `1` (enables labelled replay; `REPLAY_MODE=1` also works)
+   - Optional: `REPLAY_INTERVAL_SECONDS` (default `3`), `REPLAY_WINDOW` (default `120`)
 5. Deploy. First build takes a few minutes; free instances sleep
    after inactivity, so the first open can take ~1 minute.
 
