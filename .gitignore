@@ -1,0 +1,9 @@
+**/venv/
+**/dataset/
+**/models/
+**/logs/
+**/.idea/
+**/__pycache__/
+.env
+*.csv
+*.pkl
