@@ -78,6 +78,23 @@ def login():
     return render_template("login.html", error=error)
 
 
+
+@app.route("/demo")
+def demo():
+    """Read-only public demo: no password, sample replay data only."""
+    session.clear()
+    session["admin_email"] = "demo@aegis.local"
+    session["demo"] = True
+    return redirect("/")
+
+
+@app.before_request
+def block_demo_changes():
+    if session.get("demo") and request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Demo mode is read-only."}), 403
+        return redirect("/")
+
 @app.route("/logout")
 def logout():
     session.clear()
